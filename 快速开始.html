@@ -118,13 +118,13 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
 <main>
   <section id="start" aria-labelledby="title">
     <h1 id="title">第一次用，跟着做三步</h1>
-    <p class="intro">先在电脑上安装并登录 <a href="https://www.workbuddy.cn/" target="_blank" rel="noopener noreferrer">WorkBuddy 桌面版</a>。双击 <strong>BridgeChat 安装程序（.exe）</strong>，安装完成后工作台会自动打开。以后直接点桌面上的 <strong>BridgeChat Windows</strong>。如果收到的是压缩包，请先解压。</p>
+    <p class="intro">双击 <strong>BridgeChat 安装程序</strong>，保留默认位置或点「浏览」选文件夹，再点「安装」。已有客户端会保留。工作台会自动打开，以后直接点桌面上的 <strong>BridgeChat Windows</strong>。</p>
     <div class="opening">
       <ol class="steps">
         <li>
           <span class="number" aria-hidden="true">01</span>
-          <div><h3>在 BridgeChat 配置两位助手</h3>
-          <p>首次打开空白工作台，会弹出「开始双人讨论」。已有频道可点「双人设置」。点<strong>「一键配置双人讨论」</strong>，首次使用再点<strong>「登录 Codex」</strong>，按官方提示完成登录。</p></div>
+          <div><h3>登录两位助手</h3>
+          <p>新电脑会自动配置首个频道。在 <strong>Codex</strong>（可能显示为 ChatGPT）和 <strong>WorkBuddy</strong> 窗口分别登录。未弹出窗口时，在「双人设置」点对应登录按钮。已有频道如未配置，点「一键配置双人讨论」。</p></div>
         </li>
         <li>
           <span class="number" aria-hidden="true">02</span>
@@ -184,8 +184,10 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
   <section class="chapter" id="help" aria-labelledby="help-title">
     <div class="heading"><p class="tag">03</p><h2 id="help-title">常见问题</h2></div>
     <dl class="faqs">
-      <div><dt>点了配置，怎么还要等？</dt>
-        <dd>工作台会复用已有的 Codex 工具，缺少时从官方来源自动安装。请保持联网，预留 1.5 GB 空间。安装完点「登录 Codex」，由本人在官方窗口登录。WorkBuddy 桌面版需要先自行安装和登录。</dd></div>
+      <div><dt>怎么选安装位置？</dt>
+        <dd>新装时选一个本地文件夹，例如 D 盘的「应用程序」。工作台和新装的 WorkBuddy 分别使用其中的 BridgeChatWin 和 WorkBuddy 文件夹。Codex 的安装位置由 Windows 管理。聊天记录和账号设置仍保存在各自的用户目录。升级保留原位置。如需迁移工作台，先保存草稿、卸载 BridgeChat 再安装。</dd></div>
+      <div><dt>安装中断怎么办？</dt>
+        <dd>请用 Windows 10 2004 或更新版本的 x64 电脑，建议预留 6 GB。完整版含两款客户端，联网版按需从官方源下载。安装中断后可重新运行安装程序，已安装的会跳过。若单位限制安装，请联系管理员。可查看 <a href="https://developers.openai.com/codex/app/windows/" target="_blank" rel="noopener noreferrer">Codex 官方说明</a> 和 <a href="https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Installation-Win-Guide" target="_blank" rel="noopener noreferrer">WorkBuddy 官方说明</a>。登录和讨论需要网络。</dd></div>
       <div><dt>WorkBuddy 提示积分用完，怎么办？</dt>
         <dd>打开「模型与思考」，点「刷新 WorkBuddy 模型」。如果菜单当时有标明「限时免费」的选项，可以选它，保存后再点「一键开启值班」。即使标有「限时免费」，额度耗尽的账号仍可能被中断。遇到这种情况请等额度恢复，无需反复点。显示「等待接单」时先等本次确认结束。工作台不会代为购买积分或自动改模型。</dd></div>
       <div><dt>只收到第一条回复，怎么办？</dt>
@@ -209,7 +211,7 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
   </section>
 </main>
 <footer>
-  <span>BridgeChat Windows · 2.3.2 桌面版</span>
+  <span>BridgeChat Windows · 2.3.3 桌面版</span>
   <a href="#top">回到开头 ↑</a>
 </footer>
 </body>

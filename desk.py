@@ -312,6 +312,12 @@ def _close_desktop():
         _desktop=None
 
 
+def configure_first_start(desk, fresh):
+    # A prior workspace or an explicitly paused connection belongs to the existing user.
+    if fresh and desk.manager.native and not any((desk.data/(c+".paused")).exists() for c in CLIENTS):
+        desk.api("collab", dict(op="set",room_id="local",field="desktop_pair",value=True))
+
+
 def start(data, make_manager, show=_show, factory=Workspace):
     lock = Instance(data)
     reopen = data / "reopen"
@@ -331,7 +337,9 @@ def start(data, make_manager, show=_show, factory=Workspace):
                 raise RuntimeError("另一个工作台仍在启动或正在安装，请稍后再打开。")
         stop.unlink(missing_ok=True)
         reopen.unlink(missing_ok=True)
+        fresh = not (data / "room.sqlite3").exists()
         desk = factory(data, make_manager())
+        configure_first_start(desk, fresh)
         with LocalHTTP(desk) as http:
             def present():
                 desk.last_request = time.monotonic()

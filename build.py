@@ -95,11 +95,18 @@ if __name__ == "__main__":
     cli.add_argument("runtime", type=Path)
     cli.add_argument("nsis_license", type=Path)
     cli.add_argument("out", type=Path)
+    cli.add_argument("--clients",type=Path,help="Include both verified original client installers for local deployment")
     a = cli.parse_args()
+    defines = []
+    if a.clients:
+        from provision import DESKTOP, verify
+        for spec in DESKTOP.values():
+            verify(a.clients / spec.filename,spec)
+        defines.append("-DCLIENTS_DIR="+str(a.clients.resolve()))
     a.out.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix="build-", dir=a.out.resolve()) as tmp:
         stage = Path(tmp)
         count = prepare(stage, a.runtime, a.nsis_license)
-        subprocess.run(["makensis", "-INPUTCHARSET", "UTF8", "-V3", "windows.nsi"], cwd=stage, check=True)
+        subprocess.run(["makensis", "-INPUTCHARSET", "UTF8", "-V3", *defines, "windows.nsi"], cwd=stage, check=True)
         os.replace(stage / EXE, a.out / EXE)
         print("Files verified:", count, "SHA256:", sha(a.out / EXE))

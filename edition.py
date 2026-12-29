@@ -9,7 +9,7 @@ UI="BridgeChat-UI.zip"
 RUNTIME_SHA="52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 PY_FILES=("bridge.py desk.py room.py mcp_server.py connections.py platform_win.py setup.py turns.py "
           "duty.py partners.py catalog.py peer.py fulltext.py wb_login.py providers.py cli_agents.py dependencies.py wb_direct.py edition.py updater.py "
-          "signature.py release_feed.py pairing.py").split()
+          "signature.py release_feed.py pairing.py provision.py").split()
 STATIC=("index.html app.js style.css avatar_codex.jpg bridgechat_icon.png bridgechat.ico "
         "avatar_antigravity.jpg avatar_muse.jpg avatar_chatgpt_web.jpg avatar_grok.jpg avatar_grokbot.jpg "
         "studio_backdrop.jpg studio_backdrop_dark.jpg").split()

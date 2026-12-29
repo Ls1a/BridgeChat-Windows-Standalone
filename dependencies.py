@@ -74,7 +74,8 @@ def _guard(path):
             raise _Issue(_BLOCKED)
 
 
-def _download(spec, out):
+def _download(spec, out, *, limit=None):
+    ceiling = limit or _MAX_DOWNLOAD
     if sys.platform != "win32":
         raise _Issue("仅可在 Windows x64 电脑中下载独立命令行工具。")
     target = urlsplit(spec.url)
@@ -112,10 +113,10 @@ def _download(spec, out):
                 size = total
             else:
                 raise _Issue(_NETWORK)
-            if size is not None and not 0 < size <= _MAX_DOWNLOAD:
+            if size is not None and not 0 < size <= ceiling:
                 raise _Issue(_INVALID)
             while chunk := res.read(_CHUNK):
-                if out.tell() + len(chunk) > (size or _MAX_DOWNLOAD):
+                if out.tell() + len(chunk) > (size or ceiling):
                     raise _Issue(_INVALID)
                 if time.monotonic() >= deadline:
                     raise _Issue("下载超时。请检查网络后重新安装。")

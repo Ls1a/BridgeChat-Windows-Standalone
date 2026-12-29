@@ -986,14 +986,17 @@ function drawPair(){
   };
   const apply=btn(busy?"正在配置，请稍候…":ready?"已配置双人讨论":"一键配置双人讨论",configure,"btn-primary");
   apply.disabled=!!(ready||paused||busy);
-  const login=btn("登录 Codex",()=>act("login",{actor:"codex"},null,180000));
+  const login=btn("登录 Codex",()=>act("login",{actor:"codex"},null,180000),"btn-primary");
+  const openWB=btn("登录 WorkBuddy",()=>act("open",{client:"workbuddy"}),"btn-primary");
+  openWB.disabled=!wb.launch||paused;
   login.disabled=!cdx.can_login;
   const route=block(line(el("strong","","01　准备两位助手"),guideButton()),
-    para(ready?"已选 Codex 和 WorkBuddy 桌面版。两边都登录过就跳到下一步。":
+    para(ready&&wb.launch?"双人讨论已配置。请在两个官方窗口登录，已登录就直接开启值班。":
+      ready?"未找到 WorkBuddy 桌面版，请重新运行一键安装程序补装。":
       "连接 WorkBuddy 桌面版，复用已安装的 Codex。缺少 Codex 工具时将从官方源下载并校验安装，请预留 1.5 GB。"),
     (c.mirror||c.auto_open)&&para("仅更改本频道，将关闭自动打开 Codex 和双端留全文。"),
     paused&&para("接单已暂停，请先在连接管理中恢复。"),
-    line(apply,installed&&!state.preview&&login),
+    line(apply,installed&&!state.preview&&login,!state.preview&&openWB),
     !state.preview&&para(installed?cdx.login_status||"首次使用请本人登录 Codex。":cdx.install_note||"请保持工作台打开。"));
   route.classList.add("pair-route");
   const wbSelected=!!state.pair_options?.selection?.wb_model;
@@ -1009,7 +1012,7 @@ function drawPair(){
       "点「一键开启值班」会在 WorkBuddy 新对话中发送固定值班口令。首次连接请按提示确认信任。"),
     !waiting&&line(dutyButton(),btn("检查连接",()=>mcpSettings("workbuddy"),"text-link-btn")),
     state.pair_options?.notice&&para(state.pair_options.notice),
-    !waiting&&!wb.registered&&para("请先安装并登录 WorkBuddy 桌面版。安装后点「检查连接」，首次使用按提示确认信任 bridgechat_win。"),
+    !waiting&&!wb.registered&&para("请先确认 WorkBuddy 已安装并登录。点「检查连接」，首次使用按提示确认信任 bridgechat_win。"),
     !waiting&&!pending&&(wbSelected?para("已指定 WorkBuddy 模型，请用一键开启值班。手工口令仅适用于「跟随客户端」。"):
       line(copy,span("pair-summary","自动开启失败时，复制后到新对话粘贴并发送。"))),
     para("一次值班最长 30 分钟，期间可连续讨论。"));

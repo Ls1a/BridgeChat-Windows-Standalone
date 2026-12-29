@@ -143,13 +143,29 @@ def after_install(data):
             flag.unlink()
 
 
+def install_location(path):
+    # Reserve only a dedicated local subfolder. Never put uninstall entries in a user-selected parent.
+    import ctypes
+    import re
+    dest = Path(path)
+    if (not dest.is_absolute() or dest.name.lower() != "bridgechatwin" or len(str(dest)) > 175
+            or not re.fullmatch(r"[A-Za-z]:", dest.drive)
+            or any(piece.endswith((" ", ".")) or piece.startswith(" ") or
+                   re.search(r'[<>:"|?*\x00-\x1f]',piece) or os.path.isreserved(piece)
+                   for piece in dest.parts[1:])
+            or ctypes.windll.kernel32.GetDriveTypeW(dest.anchor) != 3):
+        raise RuntimeError("请选择本机固定磁盘上的普通文件夹，路径不能过长。")
+    normal(Path(dest.anchor), dest)
+    return dest
+
+
 def main(args):
     if os.name != "nt" or len(args) != 2:
         return 1
     try:
-        dest = bridge.folder(28) / "Programs" / "BridgeChatWin"
-        if dest != Path(args[1]):
-            raise RuntimeError("只允许安装到当前用户的指定目录。")
+        dest = install_location(args[1])
+        if args[0] == "remove" and not (dest / MANIFEST).is_file():
+            raise RuntimeError("未找到原安装记录，请用原安装包修复。")
         data = bridge.data_root()
         with maintenance(data):
             if args[0] == "install":

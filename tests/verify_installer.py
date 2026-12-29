@@ -39,6 +39,13 @@ def main(exe, runtime):
         manifest = json.loads((bundle / build.MANIFEST).read_bytes())
         files = {p.relative_to(tmp).as_posix() for p in tmp.rglob("*") if p.is_file()}
         expected = {"$PLUGINSDIR/System.dll", "Uninstall.exe", "$PLUGINSDIR/bundle/" + build.MANIFEST}
+        if (tmp/"$PLUGINSDIR/clients").exists():
+            from provision import DESKTOP, verify
+            for spec in DESKTOP.values():
+                name = "$PLUGINSDIR/clients/" + spec.filename
+                verify(tmp/name,spec)
+                expected.add(name)
+        expected.add("$PLUGINSDIR/nsDialogs.dll")
         assert files == expected | {"$PLUGINSDIR/bundle/" + k for k in manifest}
         assert machine(tmp / "Uninstall.exe") == 0x14c
         for name, signature in manifest.items():

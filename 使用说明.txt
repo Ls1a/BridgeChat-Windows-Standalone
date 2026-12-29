@@ -1,15 +1,16 @@
-BridgeChat Windows 2.3.2 桌面版
+BridgeChat Windows 2.3.3 桌面版
 
 从 Windows 开始菜单打开「BridgeChat Windows → 快速开始」，可离线阅读分步教程。按 Ctrl + P 可打印。
 
 一、第一次使用
 
-准备好两样东西
-· 在 Windows 10 / 11 x64 电脑上安装 WorkBuddy 桌面版，用本人账号登录。官方网址 https://www.workbuddy.cn/
-· 用当前账户安装 BridgeChat Windows。升级前先处理草稿，等待任务完成。安装器未做 Windows 签名，请核对来源和 SHA-256，遵守单位安装规定。
+双击一个安装程序
+· 在 Windows 10 2004 或更新的 x64 电脑上，保留默认位置或点「浏览」，再点「安装」。请预留 6 GB。完整版已含两款客户端，联网版按需从官方源下载。
+· 新装的工作台和 WorkBuddy 会放在所选位置的 BridgeChatWin 和 WorkBuddy 文件夹。Codex 由 Windows 管理，可能显示为 ChatGPT。旧客户端会保留。安装中断时可以重新运行安装程序。
+· 升级保留安装位置。需要迁移工作台时，请先卸载 BridgeChat。卸载不会卸载两个客户端。安装器未做 Windows 签名，请核对来源并遵守单位安装规定。
 
 第 1 步　在 BridgeChat 配置
-双击桌面上的「BridgeChat Windows」，工作台会在独立窗口打开。若提示缺少 WebView2 运行时，请联系管理员安装 Microsoft Edge WebView2 Runtime。第一次打开空白工作台，会弹出「开始双人讨论」。已有频道可点「双人设置」。点「一键配置双人讨论」，只对当前频道生效。
+双击桌面上的「BridgeChat Windows」，工作台会在独立窗口打开。若提示缺少 WebView2 运行时，请联系管理员安装 Microsoft Edge WebView2 Runtime。新电脑会自动配置首个频道，按提示分别登录 Codex 和 WorkBuddy。已有频道如需配置，点「双人设置」里的「一键配置双人讨论」。
 已有 Codex 工具会直接复用，缺少时工作台会从官方来源补装。首次点「登录 Codex」，由本人在官方窗口完成登录。请保留工作台窗口。
 ChatGPT 账号登录 https://chatgpt.com/auth/login
 Codex 官方说明 https://developers.openai.com/codex/cli/

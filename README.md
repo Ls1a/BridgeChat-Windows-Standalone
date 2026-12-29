@@ -1,18 +1,18 @@
-# BridgeChat Windows 2.3.2 桌面版
+# BridgeChat Windows 2.3.3 桌面版
 
 在同一台 Windows 电脑上，把一个问题交给 Codex 与 WorkBuddy。默认由 Codex 起草，WorkBuddy 复核，Codex 在原频道汇总。也可以交换主讲、单独提问或让第二位直接交稿。
 
-**[下载 Windows x64 一键安装程序](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/download/v2.3.2/BridgeChat-Windows-x64-Setup.exe)**　·　[版本说明和校验文件](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/tag/v2.3.2)　·　[快速开始](#第一次双人讨论)　·　[使用说明](使用说明.txt)　·　[构建与测试](构建与测试.md)
+**[下载 Windows x64 一键安装程序](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/download/v2.3.3/BridgeChat-Windows-x64-Setup.exe)**　·　[版本说明和校验文件](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/tag/v2.3.3)　·　[快速开始](#第一次双人讨论)　·　[使用说明](使用说明.txt)　·　[构建与测试](构建与测试.md)
 
-2.3.2 是手动安装的预发布版。只需下载一个 EXE 文件，双击后会安装到当前 Windows 用户并打开工作台。开始菜单里附带「BridgeChat Windows → 快速开始」离线教程。
+2.3.3 是手动安装的联网预发布版。只下载一个 EXE 文件，缺少的客户端由安装程序从官方源取得并校验，下载量合计约 1.3 GB。安装完成后桌面工作台会自动打开。开始菜单「BridgeChat Windows → 快速开始」附带离线教程。
 
 ![读书会通知双人讨论示例，全部回复均为模拟](docs/preview.png)
 
 ## 第一次双人讨论
 
-先在 Windows 10 或 11 x64 电脑上安装 [WorkBuddy 桌面版](https://www.workbuddy.cn/)，用本人账号登录。安装 BridgeChat 前请核对来源和 SHA-256，遵守单位安装规定。本次预发布安装器未做 Windows Authenticode 签名。升级前请先保存草稿并等任务结束。
+请使用 Windows 10 2004 或更新版本的 x64 电脑并预留 6 GB。首次安装可点「浏览」指定父目录，工作台和新装的 WorkBuddy 分别使用 BridgeChatWin 和 WorkBuddy 子目录。[Codex 桌面版](https://developers.openai.com/codex/app/windows/)按 Windows 应用包规则安装，可能显示为 ChatGPT。[WorkBuddy 桌面版](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Installation-Win-Guide)使用腾讯的当前用户版。已有客户端保留。升级沿用原目录，迁移工作台前请先卸载 BridgeChat。安装器未做 Windows Authenticode 签名，安装前请核对来源并遵守单位规定。
 
-1. **在 BridgeChat 配置。** 双击桌面上的「BridgeChat Windows」。首次启动空白工作台时会弹出「开始双人讨论」。已有频道点「双人设置」。点「一键配置双人讨论」，首次再点「登录 Codex」，由本人在官方窗口登录。已有的 Codex 工具会直接复用，缺少时工作台会从官方来源补装。
+1. **登录两位助手。** 双击安装程序，选择位置后点「安装」。新电脑会自动配置首个频道。打开两个官方登录窗口，使用本人账号完成登录。如没有弹出，可在「双人设置」点击对应登录按钮。旧频道的设置会保留，需要时点「一键配置双人讨论」。
 2. **点「一键开启值班」。** 先保存草稿，让 WorkBuddy 输入框保持空白、没有附件。工作台会在 WorkBuddy 新对话自动发送固定值班口令。操作期间保持 WorkBuddy 在前台，不要切换窗口。首次信任提示请本人核对本机连接 `bridgechat_win` 及用途后再确认。保持值班对话打开。
 3. **回到 BridgeChat 发问题。** 看到「正在值班」，点「去双人讨论」输入问题，或点「填入示例」，再点「发送」。选择 Codex 主讲、1 轮，依次检查初稿、WorkBuddy 的复核意见和 Codex 汇总。到「任务记录」确认已完成。
 
