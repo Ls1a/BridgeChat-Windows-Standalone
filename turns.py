@@ -1,4 +1,5 @@
 """Local channels and bounded, user-started model turns. No autonomous re-dispatch."""
+import fulltext
 import partners
 import peer
 import hashlib
@@ -78,12 +79,12 @@ def short(text, count):
     return text[:count*2//3]+"[…中段省略…]"+text[-count//3:]
 
 
-def answer(value):
+def answer(value,*,full=False):
     if not isinstance(value,str) or not value.strip():
         raise RuntimeError("未收到可显示的答复，请检查客户端登录及额度。")
     if _UNSAFE.search(unquote(unquote(value))):
         raise RuntimeError("答复可能含凭据或隐藏指令，已阻止写入频道。")
-    return short(value.strip(),11960)
+    return value.strip() if full else short(value.strip(),11960)
 
 
 def channel(db,rid,write=False):
@@ -128,7 +129,8 @@ class Studio:
         self.next_tick=0
         self.current=None
         with room._db() as db:
-            db.executescript(TABLES)
+            db.executescript(TABLES+fulltext.DDL)
+            fulltext.recover(db)
             peer.heartbeat(db)
             db.execute("UPDATE jobs SET status='failed',detail='工作台曾退出。请核对已收到的结果，再从未完成步骤重试。' "
                        "WHERE status IN ('queued','running')")
@@ -140,6 +142,7 @@ class Studio:
             if self.closed or time.monotonic()<self.next_tick:
                 return False
             self.next_tick=time.monotonic()+1
+            self.providers.watch()
             with self.room._db() as db:
                 peer.heartbeat(db)
                 busy=bool(db.execute("SELECT 1 FROM jobs WHERE status IN ('queued','running')").fetchone())
@@ -286,6 +289,8 @@ class Studio:
             from pathlib import Path
             root=Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
             partners.bind(db,root,jid,origin,rid,value,expert,connectors,any(s[0]=="workbuddy" for s in stages))
+            if mode in ("relay","discuss") and not origin and partners.settings(db,rid)["mirror"]:
+                fulltext.start(db,jid)
             if db.execute("SELECT count(*) FROM jobs WHERE status IN ('running','queued')").fetchone()[0]>=12:
                 raise ValueError("等待中的任务较多，稍后再发。")
             db.execute("INSERT INTO jobs(id,room_id,message_id,mode,target,lead,rounds,status,detail,actor,step,steps,"
@@ -308,6 +313,10 @@ class Studio:
                     if self.current and self.current[0]==jid:
                         self.current[1].set()
                     db.execute("DELETE FROM dispatch WHERE job=?",(jid,))
+                    copy=fulltext.pending(db,jid)
+                    if copy and copy["status"]=="sending":
+                        fulltext.finish(db,jid,"结论已保存，已停止等待全文回执。请核对原软件，未自动重发。")
+                        return {}
                     db.execute("UPDATE jobs SET status='cancelled',detail='已停止。平台上已发出的请求可能仍会消耗额度。' WHERE id=?",(jid,))
                 elif op=="retry" and job["status"] in ("failed","cancelled"):
                     if db.execute("SELECT 1 FROM peer_requests WHERE job_id=?",(jid,)).fetchone():
@@ -355,8 +364,9 @@ class Studio:
         sequence=plan(job["mode"],job["lead"],job["target"],job["rounds"])
         with self.room._db() as db:
             prior=db.execute("SELECT * FROM outputs WHERE job=? ORDER BY ordinal",(jid,)).fetchall()
-        routes=self.providers.select({s[0] for s in sequence[len(prior):]})
-        routing=partners.Routing(self,job,routes)
+            mirror=bool(fulltext.pending(db,jid))
+        routes=(fulltext.routes(self,job) if mirror else self.providers.select({s[0] for s in sequence[len(prior):]}))
+        routing=partners.Routing(self,job,routes,mirror=mirror)
         for i in range(len(prior),len(sequence)):
             if cancel.is_set():
                 return
@@ -367,9 +377,13 @@ class Studio:
                 if not db.execute("UPDATE jobs SET detail=?,actor=?,step=? WHERE id=? AND status='running' AND attempt=?",
                                   (detail,actor,i+1,jid,job["attempt"])).rowcount:
                     return
-            msg=prompt_for(job,prior,sequence[i],routing.guidance(actor))
+            if mirror:
+                msg,summary=fulltext.prompt(job,prior,sequence[i],routing.guidance(actor))
+                routing.too_long |= summary
+            else:
+                msg=prompt_for(job,prior,sequence[i],routing.guidance(actor))
             raw,receipt=routing.call(actor,msg,cancel)
-            reply=answer(raw)
+            reply=answer(raw,full=mirror)
             if cancel.is_set():
                 return
             final=i+1==len(sequence)
@@ -378,13 +392,19 @@ class Studio:
                     (jid,job["attempt"])).fetchone():
                     return
                 reply=routing.select_from_reply(db,reply,receipt)
+                reply=routing.usage(reply,receipt)
                 routing.record(db,receipt)
                 mid=insert(db,job["room_id"],actor,reply,job["message_id"],label+" · "+receipt["detail"],jid,
                            final and job["mode"] in ("relay","discuss"))
                 db.execute("INSERT INTO outputs VALUES(?,?,?,?,?)",(jid,i,actor,reply,mid))
                 prior.append(dict(actor=actor,body=reply))
                 if final:
-                    db.execute("UPDATE jobs SET status='done',detail='已完成' WHERE id=?",(jid,))
+                    if mirror:
+                        fulltext.mark_sending(db,jid)
+                    else:
+                        db.execute("UPDATE jobs SET status='done',detail='已完成' WHERE id=?",(jid,))
+        if mirror and not cancel.is_set():
+            fulltext.confirm(self,job,prior,routing,cancel)
 
     def pause(self,actor):
         with self.lock:
@@ -400,12 +420,14 @@ class Studio:
     def close(self):
         with self.lock:
             self.closed=True
+            self.providers.stop_watch()
             if self.current:
                 self.current[1].set()
             with self.room._db() as db:
                 db.execute("UPDATE jobs SET status='failed',detail='工作台已退出，核对已有结果后可继续。' "
                            "WHERE status IN ('running','queued')")
                 db.execute("DELETE FROM dispatch")
+                fulltext.recover(db)
                 peer.heartbeat(db,False)
             worker=self.worker
         if worker:

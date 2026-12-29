@@ -6,6 +6,7 @@ import secrets
 import time
 import catalog
 import duty
+import fulltext
 from room import CLIENTS, paused, _text
 
 DDL = """
@@ -19,8 +20,8 @@ CREATE TABLE IF NOT EXISTS reports(job TEXT,actor TEXT,expert TEXT,connectors TE
     PRIMARY KEY(job,actor));
 CREATE TABLE IF NOT EXISTS cutoffs(room TEXT,actor TEXT,stamp REAL,PRIMARY KEY(room,actor));
 """
-DEFAULTS=dict(keep=True,auto_open=True,native_only=False,match=True,duplex=False)
-GLOBAL=("match","duplex")
+DEFAULTS=dict(keep=True,auto_open=True,native_only=False,match=True,duplex=False,mirror=False,intent=False)
+GLOBAL=("match","duplex","intent")
 
 
 def settings(db,rid):
@@ -69,6 +70,26 @@ def save(db,entry,source,allow=None):
                (entry["id"],json.dumps(catalog.clean(entry),ensure_ascii=False),source,int(bool(allow))))
 
 
+def query_allowed(text):
+    return not re.search(r"不要|无需|不必|别用|禁止|不用|勿|不使用|不调用|不许|不要查|不(要|能|用)?(查|搜|读|看)|"
+                         r"无需|不需要|不允许|别(查|看|搜|读)|无需打开|without|do not|don't|never|"
+                         r"删除|发布|转发|发送|授权|付款|新建|覆盖|修改|写入",text,re.I)
+
+
+def mentioned(text,term):
+    return len(term)>=2 and re.search(r"(?<![a-zA-Z0-9])"+re.escape(term)+r"(?![a-zA-Z0-9])",text,re.I)
+
+
+def by_purpose(items,text):
+    if not query_allowed(text):
+        return []
+    if not re.search(r"查|搜索|检索|找|看看|查看|核对|核实|对照|读取|翻阅|\b(search|find|look up|check)\b",text,re.I):
+        return []
+    return [c["id"] for c in items.values()
+            if c["kind"]=="connector" and c["allowed"] and c["source"]=="手动添加"
+            and any(mentioned(text,t) for t in c["tags"])]
+
+
 def bind(db,root,job,origin,rid,text,expert_id,connector_ids,wb):
     if (not isinstance(expert_id,str) or not isinstance(connector_ids,list) or len(connector_ids)>3
         or any(type(v) is not str for v in connector_ids) or len(set(connector_ids))!=len(connector_ids)):
@@ -98,12 +119,16 @@ def bind(db,root,job,origin,rid,text,expert_id,connector_ids,wb):
                 chosen.append(entry["id"])
         elif settings(db,rid)["match"] and not origin:
             # Match only the user's new text. Quotes, catalog dependencies and model output never grant access.
-            for card in items.values():
-                name=card["name"]
-                if (card["kind"]=="connector" and card["allowed"] and len(name)>=2
-                    and re.search(r"(?<![a-zA-Z0-9])"+re.escape(name)+r"(?![a-zA-Z0-9])",text,re.I)
-                    and not re.search(r"不要|无需|不必|别用|禁止|不用|勿|不要用|不使用|不调用|without|do not|don't",text,re.I)):
-                    chosen.append(card["id"])
+            if query_allowed(text):
+                chosen=[c["id"] for c in items.values() if c["kind"]=="connector" and
+                        c["allowed"] and mentioned(text,c["name"])]
+            if not chosen and settings(db,rid)["intent"]:
+                hits=by_purpose(items,text)
+                if len(hits)>1:
+                    raise ValueError("多个连接器的用途匹配，请手动指定本次只读范围。")
+                if hits:
+                    chosen=hits
+                    db.execute("INSERT INTO matched_by_tag VALUES(?)",(job,))
             if len(chosen)>3:
                 raise ValueError("命中超过三个连接器，请手动指定。")
     db.execute("INSERT INTO plans VALUES(?,?,?,?)",(job,origin,json.dumps(expert),json.dumps(chosen)))
@@ -120,7 +145,7 @@ def latest(db,rid,actor):
 
 def state(db,room,rid):
     data=settings(db,rid)
-    data.update(cards=list(listing(db,room.root).values()),threads={},recent=[])
+    data.update(cards=list(listing(db,room.root).values()),threads={},recent=[],transcripts=fulltext.recent(db,rid))
     for a in CLIENTS:
         t=latest(db,rid,a)
         if t:
@@ -150,6 +175,24 @@ def action(studio,p):
     rid=p.get("room_id","local")
     value=p.get("value")
     entries=[]
+    if op=="authorize":
+        with room._db() as db:
+            if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','queued')").fetchone():
+                raise ValueError("请等待讨论结束再更换授权。")
+        return providers.authorize(studio,p.get("issuer"))
+    if op=="cancel_login":
+        providers.cancel_login()
+        return dict(detail="已取消等待。服务端授权请在 WorkBuddy 内管理。")
+    if op=="probe":
+        if providers.preview:
+            return dict(detail="离线演示，不会连接真实助理。")
+        providers.watch_codex(force=True)
+        started=providers.watch(force=True)
+        return dict(detail="正在检测本地助理。" if started else providers.inspect()["workbuddy"]["assistant"]["detail"])
+    if op=="transcript":
+        with room._db() as db:
+            channel(db,rid)
+            return fulltext.view(db,rid,p.get("id"))
     if op in ("open","reset") and actor not in CLIENTS:
         raise ValueError("请选择主助手。")
     if op in ("scan","import","open") and (not getattr(providers,"enabled",False) or providers.preview):
@@ -183,7 +226,14 @@ def action(studio,p):
                                              "WHERE status IN ('running','queued')")]
             elif field not in GLOBAL:
                 idle(db,rid)
+            if field=="mirror" and value:
+                db.executemany("INSERT OR REPLACE INTO options VALUES(?,?,1)",[(rid,"keep"),(rid,"auto_open")])
+                detail="已开启免值班协作。双人任务使用 Codex 本机会话和已授权的 WorkBuddy 本地助理。"
+            if field in ("intent","match") and not value:
+                stop=[r[0] for r in db.execute("SELECT job FROM matched_by_tag JOIN jobs ON jobs.id=job "
+                                              "WHERE status IN ('running','queued')")]
             if field=="keep" and not value:
+                db.execute("INSERT OR REPLACE INTO options VALUES(?,'mirror',0)",(rid,))
                 db.execute("DELETE FROM native_threads WHERE room=? AND native_id<>''",(rid,))
                 db.execute("INSERT OR REPLACE INTO options VALUES(?,'auto_open',0)",(rid,))
             if field=="auto_open" and value and not settings(db,rid)["keep"]:
@@ -237,7 +287,9 @@ def idle(db,rid):
 
 class Routing:
     """Freeze this turn's selected routes; never silently resubmit through another provider."""
-    def __init__(self,studio,job,routes):
+    def __init__(self,studio,job,routes,*,mirror=False):
+        self.mirror=mirror
+        self.too_long=False
         self.room=studio.room
         self.providers=studio.providers
         self.routes=routes
@@ -254,7 +306,7 @@ class Routing:
             choice=db.execute("SELECT candidates FROM choices WHERE job=?",(self.jid,)).fetchone()
             self.options=json.loads(choice[0]) if choice and job["lead"]=="codex" and job["mode"] in ("relay","discuss") else []
             self.opt=settings(db,self.rid)
-            self.segment=segment(job,self.origin)
+            self.segment="full" if mirror else segment(job,self.origin)
             self.connectors=self.check(db)
             if self.options and routes.get("workbuddy",("",))[0]=="desktop":
                 compatible=[o["cards"] for o in duty.offers(db,"workbuddy") if duty.supports(o["cards"],"",self.connectors)]
@@ -268,6 +320,10 @@ class Routing:
     def check(self,db):
         if self.origin and (not settings(db,self.rid)["duplex"] or any(paused(self.room.root,c) for c in CLIENTS)):
             raise RuntimeError("双端互调已暂停。")
+        if self.ids and db.execute("SELECT 1 FROM matched_by_tag WHERE job=?",(self.jid,)).fetchone():
+            opt=settings(db,self.rid)
+            if not opt["match"] or not opt["intent"]:
+                raise RuntimeError("已关闭按用途匹配，请重新检查只读范围。")
         result=[]
         for cid in self.ids:
             entry=db.execute("SELECT metadata FROM directory WHERE id=? AND allowed=1",(cid,)).fetchone()
@@ -282,7 +338,7 @@ class Routing:
                 continue
             kind=self.routes[actor][0]
             offers=duty.offers(db,actor)
-            if actor=="codex" and offers and kind=="codex":
+            if not self.mirror and actor=="codex" and offers and kind=="codex":
                 self.routes[actor]=("desktop","Codex 桌面值班")
                 kind="desktop"
             if kind=="desktop":
@@ -322,6 +378,30 @@ class Routing:
         self.options=[]
         return reply
 
+    def usage(self,reply,receipt):
+        if receipt["route"]!="openapi" or receipt["actor"]!="workbuddy":
+            return reply
+        text,sep,tail=reply.rpartition("\n")
+        match=re.fullmatch(r"BC_USE ([01]) ([0-3](?:,[1-3]){0,2})",tail)
+        if not sep or not text.strip() or not match or (not self.expert and not self.connectors and not self.opt["match"]):
+            return reply
+        idx=match[2].split(",")
+        if match[2]!="0" and ("0" in idx or len(set(idx))!=len(idx) or max(map(int,idx))>len(self.connectors)):
+            return text.strip()
+        used=[] if match[2]=="0" else [self.connectors[int(n)-1] for n in idx]
+        detail=receipt["detail"].split(" · 请求专家 ")[0].split(" · 未确认使用 ")[0].split(" · 已请求自动选专家")[0]
+        if self.expert:
+            detail+=(" · 自报已用专家 " if match[1]=="1" else " · 未确认使用专家 ")+self.expert["name"]
+        elif self.opt["match"]:
+            detail+=(" · 自报已使用当前专家" if match[1]=="1" else " · 未确认使用专家")
+        if used:
+            detail+=" · 自报已用 "+"、".join(used)
+        remaining=[n for n in self.connectors if n not in used]
+        if remaining:
+            detail+=" · 未确认使用 "+"、".join(remaining)
+        receipt["detail"]=detail
+        return text.strip()
+
     def guidance(self,actor):
         info={}
         if self.expert:
@@ -332,13 +412,22 @@ class Routing:
                                for i,e in enumerate(self.options)]
         if actor=="workbuddy" and self.connectors:
             info["本人允许尝试的只读连接器"]=self.connectors
+        if actor=="workbuddy" and self.routes[actor][0]=="openapi" and (self.expert or self.connectors or self.opt["match"]):
+            if self.expert:
+                info["专家匹配"]["方式"]="如本地助理可使用此已启用专家，请优先使用。不可用时只参考简介并说明，不代为安装或授权。"
+            elif self.opt["match"]:
+                info["专家匹配"]={"方式":"如本地助理已有匹配本次要求的已启用专家，可优先按其方法完成并在正文注明名称。"
+                                       "没有匹配项就直接回答。禁止安装、授权、调用未列明工具或向其他对话转发内容。"}
+            info["使用情况回执"]=("在答复正文最后另起一行写 BC_USE A B。实际使用上述专家则 A 填 1，否则填 0。"
+                              "B 只填本次实际成功查询的只读连接器序号，从 1 开始，多个用英文逗号分隔，无则填 0。"
+                              "仅参考简介不算使用。此行也要置于回复结束标记之前。")
         if self.origin:
             info["来源"]="另一客户端的一次性委派，禁止继续转派"
         return info
 
-    def call(self,actor,msg,cancel):
+    def call(self,actor,msg,cancel,*,ack=False):
         route,title=self.routes[actor]
-        requested=self.connectors if actor=="workbuddy" else []
+        requested=self.connectors if actor=="workbuddy" and not ack else []
         scope=native_id=""
         info={}
         keep=(actor in CLIENTS and route in ("codex","wbcode") and self.opt["keep"]
@@ -349,6 +438,10 @@ class Routing:
                 t=db.execute("SELECT * FROM native_threads WHERE room=? AND actor=? AND segment=? AND tool=?",
                              (self.rid,actor,self.segment,route)).fetchone()
                 scope,native_id=(t["scope"],t["native_id"]) if t else (secrets.token_hex(16),"")
+                if self.mirror:
+                    previous=fulltext.pending(db,self.jid)["scope"]
+                    if (previous and scope!=previous) or (ack and (not native_id or not previous)):
+                        raise RuntimeError("原 Codex 会话关联已改变，已停止续接，请核对后新建讨论。")
         if cancel.is_set() or (actor in CLIENTS and paused(self.room.root,actor)):
             raise RuntimeError("接单已暂停。")
         detail=title
@@ -372,7 +465,12 @@ class Routing:
             reply=self.providers.call(actor,route,msg,cancel,self.jid)
         name=self.expert.get("name","")
         if name and actor=="workbuddy":
-            detail+=(" · 值班自报 "+name if self.live else " · 参考资料 "+name+"（未召唤）")
+            if route=="openapi":
+                detail+=" · 请求专家 "+name+"（使用未确认）"
+            else:
+                detail+=(" · 值班自报 "+name if self.live else " · 参考资料 "+name+"（未召唤）")
+        elif route=="openapi" and not ack and self.opt["match"]:
+            detail+=" · 已请求自动选专家，使用未确认"
         if requested:
             used=info.get("used",[])
             if used:
@@ -387,6 +485,8 @@ class Routing:
         if r["actor"] not in CLIENTS:
             return
         now=time.time()
+        if self.mirror and r["actor"]=="codex" and r["scope"]:
+            db.execute("UPDATE copies SET scope=? WHERE job=?",(r["scope"],self.jid))
         if self.origin:
             db.execute("DELETE FROM native_threads WHERE room=? AND actor=? AND segment LIKE 'peer-%'",
                        (self.rid,r["actor"]))

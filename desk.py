@@ -74,6 +74,9 @@ class Workspace:
                         and not info.get("error") and info["launch"]):
                     self._launch(client)
 
+        self.providers.watch()
+        self.providers.watch_codex(force=on_open)
+
     def _launch(self, client):
         info = self.clients[client]
         try:
@@ -122,7 +125,10 @@ class Workspace:
                     with self.room._db() as db:
                         if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','queued')").fetchone():
                             raise ValueError("请先等待任务结束或停止任务，再更换账号或接单方式。")
-                return self.providers.manage(name,payload)
+                result=self.providers.manage(name,payload)
+                if name=="configure" and payload.get("actor")=="workbuddy":
+                    self.providers.watch(force=True)
+                return result
         if name == "exit" and not payload:
             self.stopped.set()
             return {}
@@ -152,9 +158,13 @@ class Workspace:
                     if action in ("auto", "enable", "disable"):
                         if action == "disable":
                             self.studio.pause(client)
+                            if client=="workbuddy":
+                                self.providers.cancel_login()
                         self.providers.next=0
                         info = self.manager.sync(client, action)
                         self.clients[client] = info
+                        self.providers.watch()
+                        self.providers.watch_codex()
                         info["running"] = is_running(client, info["launch"], self.apps())
                         if info.get("error"):
                             raise ValueError(info["detail"])

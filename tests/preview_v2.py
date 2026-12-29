@@ -45,6 +45,18 @@ with tempfile.TemporaryDirectory(dir=tmp,prefix="showcase-") as sandbox:
         def select(self,actors):
             return {a:("demo","模拟") for a in actors}
         def call(self,actor,route,prompt,cancel,jid):
+            if prompt.startswith("【BridgeChat 会话记录】"):
+                import re
+                marker=re.search(r"\n(BC_ACK_[0-9a-f]{16})$",prompt)
+                if marker:
+                    return marker[1]
+                cancel.wait(.25)
+                task=prompt.rsplit("【本次任务】",1)[-1]
+                if "讨论结论" in task or "接力定稿" in task:
+                    return "演示结论 · 周三下午举行读书会，具体时间和地点另行通知。请大家自愿携书参加。"
+                if "复核" in task:
+                    return "演示复核 · 建议注明具体时间、地点另行通知，也可自愿带书。"
+                return "演示起草 · 周三下午将举办读书会，欢迎大家分享阅读心得。"
             payload=json.loads(prompt.split("\n",1)[1])
             prev=payload.get("本次讨论的前文",[])
             cancel.wait(.08 if payload["本次要求"]==notice else 1.2)

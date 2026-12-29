@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS sessions(
 # Conservative checks for accidental paste. The room is shared, never a secret store.
 _UNSAFE = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ud800-\udfff]"
-    r"|-----BEGIN [A-Z0-9 -]{0,64}PRIVATE KEY|\b(?:Bearer\s+\S+|Basic\s+[A-Za-z0-9+/]{8,})"
+    r"|BCOAUTH1:|-----BEGIN [A-Z0-9 -]{0,64}PRIVATE KEY|\b(?:Bearer\s+\S+|Basic\s+[A-Za-z0-9+/]{8,})"
     r"|(?<![a-z0-9])(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|hf_|eyJ)[a-z0-9_.+=/-]{7,}"
     r"|(?:password|passwd|passphrase|token|api[_ -]?key|secret|cookie|authorization|session[_ -]?id"
     r"|密码|口令|令牌|密钥|秘钥|凭证|私钥|验证码|动态码|配对码|登录码|授权码)[ \"'\t]*[:：=是为]\s*\S"

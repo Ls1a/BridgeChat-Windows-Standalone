@@ -155,7 +155,7 @@ def main(args):
             if args[0] == "install":
                 # Verify the actual embedded interpreter and the app's dependencies
                 # before replacing any files. Run the transport probe in a disposable room.
-                import desk, connections, mcp_server, cli_agents, dependencies, wb_direct, partners, catalog, peer
+                import desk, connections, mcp_server, cli_agents, dependencies, wb_direct, partners, catalog, peer, fulltext, wb_login
                 bridge.probe(data.parent / "checks")
                 deploy(BASE, dest)
                 after_install(data)

@@ -30,6 +30,7 @@ class Local:
     last_request=0
     stopped=threading.Event()
     failed=False
+    def stop_watch(self): pass
     def inspect(self):
         return {a:dict(available=True,kind="web" if a in PEERS else "demo",model="",configured=False,
             route="auto",can_login=True,installable=True,url="",detail="示例接单方式") for a in NAMES if a!="user"}

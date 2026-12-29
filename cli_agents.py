@@ -190,6 +190,28 @@ class CliAgents:
             raise RuntimeError(self.inspect(actor)["detail"])
         return cmd
 
+    def login_status(self, cancel: threading.Event) -> bool | None:
+        """Explicit Codex credential-presence check. Never expose CLI diagnostics."""
+        if cancel.is_set():
+            return None
+        try:
+            cmd = self._command("codex")
+            env = self._env("codex", cmd[0])
+            temp = self.root / "runs"
+            temp.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="status-", dir=temp) as folder:
+                code, out, err = _execute(cmd + ["login", "status"], folder, env, b"", cancel, 6)
+            if cancel.is_set():
+                return None
+            if code == 0:
+                return True
+            # Exit 1 also covers configuration errors and unreadable credentials.
+            if code == 1 and (err.strip() or out.strip()).lower() == b"not logged in":
+                return False
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+            pass
+        return None
+
     def login(self, actor):
         """Only called by an explicit login button. Never collect login responses."""
         cmd = self._command(actor)
@@ -290,7 +312,7 @@ class CliAgents:
 
     def run_session(self, actor, prompt, cancel, scope, session_id="", timeout=180):
         """An empty ID creates a thread. A failed resume is never retried as a new request."""
-        _validate_prompt(prompt, cancel)
+        _validate_prompt(prompt, cancel, persistent_actor=actor)
         with self._session(actor, scope, session_id) as (directory, db):
             cmd = self._command(actor)
             result, returned = self._exchange(actor, cmd, prompt, cancel, timeout, directory, session_id)
@@ -323,11 +345,14 @@ class CliAgents:
             return "已打开 WorkBuddy Code CLI 命令行对话。返回 BridgeChat 续聊前请先退出该窗口。"
 
 
-def _validate_prompt(prompt, cancel):
+def _validate_prompt(prompt, cancel, *, persistent_actor=None):
     if cancel.is_set():
         raise RuntimeError("已停止。")
-    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20_000 or _unsafe(prompt):
-        raise RuntimeError("请检查正文，限 1 至 20000 字，请勿发送凭据或隐藏字符。")
+    transcript = (persistent_actor in ("codex", "wbcode") and isinstance(prompt, str)
+                  and prompt.startswith("【BridgeChat 会话记录】"))
+    limit = 44_000 if transcript else 20_000
+    if not isinstance(prompt, str) or len(prompt) > limit or not prompt.strip() or _unsafe(prompt):
+        raise RuntimeError(f"请检查正文，限 1 至 {limit} 字，请勿发送凭据或隐藏字符。")
 
 
 def _is_id(value):

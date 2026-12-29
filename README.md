@@ -6,20 +6,29 @@
 
 ![读书会通知双人讨论示例，全部回复均为模拟](docs/preview.png)
 
-## 第一次使用
+## 2.3 · 免值班协作
 
-1. 在普通 Windows 10 或 11 x64 账户下双击安装包。工作台随安装启动，在默认浏览器打开本机页面。安装包未做 Windows Authenticode 签名，请核对来源、发行页校验值和单位软件安装规定。
-2. 点「助手」。缺少工具时，点「一起安装所缺工具」并确认。请预留 1.5 GB。已有兼容版本可以直接使用。
-3. 分别点击「登录 Codex」与「登录 WorkBuddy Code」，用自己的账号在官方窗口确认登录。已登录且有相应权益时可跳过。
-4. 在「双人讨论」里写一条简短要求，按 Enter。看到初稿、复核和汇总三条回复，就完成了一轮实际验收。
+1. 用 Windows 10 或 11 x64 普通账户安装。已装 2.1 或 2.2，可从「助手」检查更新。本次需要更新后台并重新打开工作台。安装器未做 Windows Authenticode 签名，请先核对发行页和校验值，遵守单位安装规定。
+2. 在「助手」安装并登录 Codex CLI。打开本机 WorkBuddy，登录并启用本地助理。在工作台点「启用免值班协作」，首次阅读并确认本频道的共享范围与额外调用。
+3. **本地助理需要 WorkBuddy 开放平台权限**。若管理员已部署[授权服务](authorization/部署说明.md)，在「授权本地助理」核对域名、两处八位核对码和账号，完成本人授权。服务只参与认证和续期，不转发讨论。安装包不含开发者凭据，也没有预置公共授权服务。已有合法访问令牌也可在「WorkBuddy 接单设置」中选择本地助理并手工录入，令牌过期需本人更新。仅登录普通桌面版无法取得这项权限。
+4. 两端准备好后，直接用「双人讨论」发一句“请拟一条周三读书会预告，地点待定”。看到起草、复核、结论后点「查看全文」。第一次取得新 Codex 编号时请求打开对应会话。在 WorkBuddy 的助理页核对同一段记录。
 
-自动讨论需要 [Codex CLI](https://developers.openai.com/codex/noninteractive/) 及 [WorkBuddy Code CLI](https://www.codebuddy.cn/docs/cli/headless) 等可用的接单通道。腾讯提供的 [Windows 原生安装方式](https://www.workbuddy.cn/docs/cli/quickstart) 目前标为 Beta。请自行确认账号、网络和 [使用额度](https://www.workbuddy.cn/docs/workbuddy/Pricing)。普通桌面登录、MCP 已注册或握手都不能证明模型已经接单。客户端调用可能产生费用。
+每次打开会检测 Codex 登录和本地助理在线状态。助理离线或网络异常时自动复查。已开启的双人讨论与接力固定走 Codex 本机会话和 WorkBuddy 本地助理，缺少授权或离线时提示检查，不转到其他账号或值班通道。单独问答、主动互调和仅发到频道不补交全文。其他模式可在关闭双端留全文后使用。
 
-## 2.2 的原生会话与协作
+### 两边能看到什么
+
+- 每次双人任务把本次问题、阶段、发言人和此前各段答复以可读文字交给下一位。最后一位收到此前全文并生成结论，另一位再收到带结论的记录，需要一次简短回执。接力共 3 次，1、2、3 轮讨论分别共 4、6、8 次模型调用，可能计费。**只补交本次任务**，不会导入历史对话或伪造对方的原生消息气泡。
+- 记录超过 40,000 字、输入超过通道上限或回执缺失时，保留工作台可查看的内容并标注状态。已经拿到的结论不会因回执失败而丢弃或自动重发。收到回执不证明桌面已渲染出完整内容。WorkBuddy 个人助理入口共用记录，不同频道不会创建独立的 WorkBuddy 普通任务。
+- [WorkBuddy 官方接口](https://open.workbuddy.cn/docs/openapi)支持本地助理在线检查、文本消息和增量回执，未提供强制切换指定桌面专家或连接器的字段。开启「按任务自动检索」后自动匹配本机目录，多个命中项可由主讲 Codex 选择。助理收到优先使用已启用专家的请求。目录为空时也可请助理自选其已有能力。未确认使用时不会标成已调用。
+- 连接器先在 WorkBuddy 内授予必要的只读权限，在工作台逐项允许。可选中、在问题中点名，或为手动登记的连接器填写用途标签，再开启「按用途匹配连接器」。只匹配用户新问题中的查询意图和至少两个字的标签，多个匹配需自行指定。清单、引用和模型建议无法增加授权。助手自报仅供参考，实际权限和调用以第三方记录为准。
+
+### 其他模式与接入边界
+
+如果没有开放平台权限，可使用已登录的 [WorkBuddy Code CLI](https://www.codebuddy.cn/docs/cli/headless) 直接接单，但其命令行历史与普通桌面对话分开。腾讯的 [Windows 原生安装方式](https://www.workbuddy.cn/docs/cli/quickstart) 当前标为 Beta。客户端调用可能消耗额度。普通桌面登录、MCP 注册或握手均不代表已经接单。
 
 - **原生会话**。默认保留两个命令行客户端的会话，按频道、单聊与双人讨论分开。取得新 Codex 会话编号时，默认通过[官方应用链接](https://developers.openai.com/codex/app/commands/#deep-links)请求在桌面打开一次。侧栏显示以本机客户端为准。在「原生会话」可以关闭自动打开、重新打开或重新开始。切换账号前建议重新开始。只重置关联，不清除任一服务的历史。
 - **WorkBuddy 的两个入口**。想在桌面对话中看到回复，优先在希望接单的那段对话中开启值班，或选用已授权的[本地助理](https://open.workbuddy.cn/docs/openapi)。[本地助理](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Assistant)的远程入口共用记录。普通 [WorkBuddy Code](https://www.codebuddy.cn/docs/cli/cli-reference) 只保证按返回的会话编号请求在命令行续接。「仅原生会话」会阻止退回 WorkBuddy Code 或临时 Codex 对话，仍需在实际客户端核实是否显示。
-- **专家与连接器**。可以手动登记、在 Windows 明确点击扫描本机 CodeBuddy 插件缓存，或导入 [WorkBuddy 专家](https://open.workbuddy.cn/docs/expert) / [专家团](https://open.workbuddy.cn/docs/expert-team)的清单或 ZIP，只解析展示资料。缓存条目可能已停用。本机目录并非完整在线商城。多位专家命中时，Codex 先发言可从至多四名候选中建议一名。若有同名同类型的桌面值班申报，可派给对应 MCP 会话。否则只参考资料或提示缺少通道。要用真正的专家，需在 [WorkBuddy 桌面](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Expert-Center)召唤并声明值班。值班身份由客户端报告，工作台无法读取对话窗口进行核实。
+- **专家与连接器**。可以手动登记、在 Windows 明确点击扫描本机 CodeBuddy 插件缓存，或导入 [WorkBuddy 专家](https://open.workbuddy.cn/docs/expert) / [专家团](https://open.workbuddy.cn/docs/expert-team)的清单或 ZIP，只解析展示资料。缓存条目可能已停用。本机目录并非完整在线商城。多位专家命中时，Codex 先发言可从至多四名候选中建议一名。若有同名同类型的桌面值班申报，可派给对应 MCP 会话。否则只参考资料或提示缺少通道。若需要指定某个普通桌面对话中的专家，可在 [WorkBuddy 桌面](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Expert-Center)召唤并声明值班。值班身份由客户端报告，工作台无法读取对话窗口进行核实。
 - **只读申请**。需在 WorkBuddy 里完成[连接器授权](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Connector)，再在工作台逐项允许。选中或在本次问题中点名后，最多向 WorkBuddy 申请使用三项。连接器可能将查询发给相应服务，结果会进入该频道和本轮讨论。权限由原生服务实施，本工作台只限制所发请求，不能保证模型一定调用或核验第三方执行。请仅使用已授予只读权限的账号并核实来源。
 - **双端互调**。在 BridgeChat 发起讨论无需额外开关。若要从两端自己的主会话主动找对方，需本人在「原生会话」开启「双端互调」，默认关闭。开启后，已接入的本机客户端可通过 MCP 检索目录、向对方委派和获取结果。默认共享频道可见任务与回帖，同一时间只接受一次互调，每端每小时最多 12 次，不能继续转交。是否选择工具及是否需额外确认由原生客户端控制。升级后如工具列表未更新，请重启对应客户端。
 

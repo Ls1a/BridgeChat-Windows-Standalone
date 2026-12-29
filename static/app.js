@@ -322,6 +322,7 @@ async function act(endpoint,data={},onSuccess,timeout=15000) {
 function modal(title,subtitle="BRIDGECHAT · STUDIO",key="",id="") {
   if(updateBus) updateBus.postMessage("busy");
   modalKey=key;modalId=id;modalVersion="";
+  panel.dataset.panel=key;
   $text("panelTitle",title);$text("panelCategory",subtitle);
   body.replaceChildren();$("panelToast").hidden=true;
   if(!panel.open) panel.showModal();
@@ -526,7 +527,7 @@ function welcome() {
 function drawMessages() {
   if(!state) return;
   const term=$("inRoomSearchInput").value.trim().toLowerCase(), sender=$("inRoomSearchSender").value;
-  const key=JSON.stringify([state.messages,state.jobs,sender,term,state.preview,primary.map(a=>mainActor(a).available)]);
+  const key=JSON.stringify([state.messages,state.jobs,state.collaboration?.transcripts,sender,term,state.preview,primary.map(a=>mainActor(a).available)]);
   if(messageVersion===key && !autoScroll) return;
   messageVersion=key;
   const bottom=nearEnd()||autoScroll, top=stream.scrollTop;
@@ -563,6 +564,11 @@ function drawMessages() {
       label.append(span("",jobTitle(j)));
       if(j.detail && (bad||active(j))) label.append(span("",j.detail));
       col.append(label);actions.append(...jobButtons(j));
+      const log=state.collaboration?.transcripts?.find(t=>t.job_id===j.id);
+      if(log){
+        label.append(btn("查看全文",()=>openTranscript(log,false),"text-link-btn transcript-link"));
+        if(log.detail)label.append(span("transcript-detail",log.detail));
+      }
       if(bad||active(j)) actions.classList.add("bc-visible");
     } else if(m.status==="pending" || m.status==="claimed"){
       col.append(div("bc-job","旧任务 · "+(m.status==="pending"?"尚未领取":"已领取")));
@@ -589,9 +595,11 @@ function jobBar() {
   }
 }
 on("btnStopTask",()=>{if(liveJob) act("stop",{id:liveJob.id});});
-function modelText(a) {
+function modelText(a,paired=false) {
   const ag=mainActor(a);
   if(state.preview) return "预览示例";
+  if(a==="codex"&&paired&&state.collaboration?.mirror) return ag.model||"Codex CLI";
+  if(a==="workbuddy"&&paired&&state.collaboration?.mirror) return "双人 · 本地助理";
   if(a==="workbuddy") return routeNames[ag.route] || "自动选择";
   return ag.model||({cli:"本机 CLI",api:"API",web:"网页入口"})[ag.kind]||"本机助手";
 }
@@ -610,7 +618,7 @@ function memberRow(a,handler) {
   return b;
 }
 function drawAgents() {
-  const k=JSON.stringify([state.agents,state.preview,liveJob?.actor,lead,state.note,state.jobs,state.messages.filter(m=>m.conclusion),state.clients,state.selftest]);
+  const k=JSON.stringify([state.agents,state.preview,state.collaboration?.mirror,liveJob?.actor,lead,state.note,state.jobs,state.messages.filter(m=>m.conclusion),state.clients,state.selftest]);
   if(k===agentVersion) return;
   agentVersion=k;
   $("agentDialGrid").replaceChildren();
@@ -618,7 +626,7 @@ function drawAgents() {
     const busy=liveJob?.actor===a;
     const card=btn("",()=>agentSettings(a),"agent-dial-card dial-"+(a==="codex"?"cdx":"agy"),"设置 "+name(a)+" 自动接单");
     card.append(add(div("dial-top"),avatar(a,"dial-avatar"),span("dial-led"+(busy?" fast":""),busy?"处理中":badge(a))),
-      div("dial-badge",name(a)),div("dial-role",a===lead?"主讲与汇总":"讨论与复核"),div("dial-model",modelText(a)),
+      div("dial-badge",name(a)),div("dial-role",a===lead?"主讲与汇总":"讨论与复核"),div("dial-model",modelText(a,true)),
       add(div("dial-foot"),span("",a===lead?"先发言":"后发言"),span("","设置 ›")));
     $("agentDialGrid").append(card);
   }
@@ -661,6 +669,10 @@ function scopeProblem(scope) {
 function drawScope(){
   const col=state?.collaboration;
   $("collabLinks").hidden=!col;
+  $("mirrorQuick").hidden=!col||!("mirror" in col);
+  const quickLabel=col?.mirror?"免值班协作已开启 · 查看设置":"启用免值班协作";
+  if($("mirrorQuick").textContent!==quickLabel)$text("mirrorQuick",quickLabel);
+  $("mirrorQuick").classList.toggle("active",!!col?.mirror);
   const s=selections.get(roomId);
   $("pickedScope").hidden=!s||!state;
   if(!s||!state) return;
@@ -708,6 +720,10 @@ function settingSwitch(field,label,details) {
     const set=then=>collaborate({op:"set",room_id:roomId,field,value:!value},then);
     if(field==="duplex"&&!value){
       confirmAction("开启双端互调？","全局生效，仅默认频道接受委派。已连接的 Codex 与 WorkBuddy 可通过本机 MCP 检索专家、专家团和已授权连接器，向对方委派文字任务并交回结果。任务文字会发给对方，调用可能消耗两端额度。关闭后将停止尚未完成的互调任务。","确认开启",()=>set(nativeThreads),nativeThreads);
+    }else if(field==="mirror"&&!value){
+      confirmMirror();
+    }else if(field==="intent"&&!value){
+      confirmAction("按用途匹配连接器？","这是一项全局授权。需同时开启自动检索，并逐项允许只读。只有你本次输入了查询要求（如查、看、搜索、核对），命中手动填写的至少两个字的标签，且只有一个匹配结果时，才会按用途申请查询。模型回复、引用和专家依赖不能授权。查询内容和结果可能发送给相应服务以及本次讨论的双方。","确认按用途匹配",()=>set(returnToCatalog),returnToCatalog);
     }else set();
   };
   const b=btn(value?"已开启":"已关闭",action,"keycap-pill"+(value?" active":""));
@@ -719,10 +735,136 @@ function nativeThreads(){
   modal("原生会话","NATIVE · "+room().name,"native");
   drawNative();
 }
+const assistantLabels={unconfigured:"未授权",inactive:"未启用",checking:"自检中",online:"在线",offline:"离线",error:"检查失败"};
+function loginIssuer(service){
+  const issuer=service?.issuer;
+  if(typeof issuer!=="string"||issuer.length>261||!/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(issuer))return "";
+  try {return new URL(issuer).hostname?issuer:"";} catch {return "";}
+}
+function authorizeAssistant(issuer,back){
+  if(state.preview)return;
+  if($("assistantToken")?.value)return toast("请先保存或清空手工输入的访问令牌。");
+  const submit=()=>{
+    const service=mainActor("workbuddy").login_service;
+    if(state.preview||!issuer||loginIssuer(service)!==issuer||!["ready","success","error"].includes(service.status)){
+      back();return toast("授权服务或状态已改变，请重新核对。");
+    }
+    collaborate({op:"authorize",issuer},back);
+  };
+  confirmAction("授权本地助理？","请确认是你本人发起，且你已核对并信任管理员提供的服务域名。\n\n"+issuer+
+    "\n\n请在系统浏览器核对域名和核对码，一致后再到 WorkBuddy 官方授权页确认。仅申请本地助理的读取和发消息权限。上面的服务会参与授权和续期，凭据由 Windows 在本机加密保存。授权成功后接单通道将切换为「本地助理」。","继续授权",submit,back);
+}
+function loginPanel(back){
+  const service=mainActor("workbuddy").login_service;
+  const issuer=loginIssuer(service);
+  if(!issuer||service.status==="disabled"||state.preview){
+    const note=para("手动填写的访问令牌过期后需自行更新。自动续期需要管理员配置 WorkBuddy 开放平台授权服务。");
+    if(state.preview&&issuer)note.prepend("模拟预览已禁用真实授权。");
+    if(!state.preview&&service?.status==="error"&&service.detail&&!issuer)note.prepend(service.detail+" ");
+    return note;
+  }
+  const pending=service.status==="pending";
+  const action=pending?btn("取消授权流程",()=>collaborate({op:"cancel_login"}),"keycap-pill"):
+    btn("授权本地助理",()=>authorizeAssistant(issuer,back),"keycap-pill active");
+  const host=el("bdi","login-issuer",issuer);host.dir="ltr";
+  const status={pending:"等待本人确认",success:"已授权",error:"授权失败",ready:"可授权"}[service.status]||"待检查";
+  return add(div("assistant-login"),line(el("strong","","管理员授权服务"),span("assistant-badge "+(service.status==="success"?"online":service.status),status),action),
+    host,service.detail&&para(service.detail));
+}
+function drawMirrorLogin(){
+  const slot=$("mirrorLogin");
+  const key=JSON.stringify([state.preview,mainActor("workbuddy").login_service]);
+  if(!slot||key===modalVersion)return;
+  modalVersion=key;slot.replaceChildren(loginPanel(confirmMirror));
+}
+function assistantPanel(assistant) {
+  const a=assistant||{state:"unconfigured",detail:"请先设置 WorkBuddy 本地助理。"};
+  const check=btn(a.state==="checking"?"检查中…":"检查本地助理",()=>collaborate({op:"probe"}),"keycap-pill");
+  check.disabled=a.state==="checking";
+  const tools=line(check,btn("WorkBuddy 接单设置",()=>agentSettings("workbuddy"),"keycap-pill"),btn("Codex 登录设置",()=>agentSettings("codex"),"keycap-pill"));
+  const detail=line(el("strong","","免值班接入"),span("assistant-badge "+a.state,"本地助理 · "+(assistantLabels[a.state]||"待检查")),
+    a.checked&&span("compose-info","上次自检 "+stamp(a.checked)));
+  const box=block(detail,para(a.detail||"自检仅检查本地助理是否在线。"),tools);
+  box.id="assistantAccess";
+  const wb=mainActor("workbuddy"),cdx=mainActor("codex"),issues=[];
+  if(!state.preview){
+    if(cdx.login_status)box.append(para(cdx.login_status));
+    if(!cdx.configured)issues.push("请安装并登录 Codex CLI");
+    if(wb.route&&!["auto","openapi"].includes(wb.route)) issues.push("请把 WorkBuddy 接单通道改为「自动选择」或「本地助理」");
+    if(!wb.configured||a.state==="unconfigured")issues.push("请用本人的账号授权本地助理");
+    if(a.state==="offline")issues.push("请确认 WorkBuddy 已启动、已登录且本地助理在线");
+  }
+  if(issues.length) box.append(para(issues.join("。")+"。"));
+  box.append(loginPanel(nativeThreads));
+  box.append(para("双人留全文固定使用 Codex CLI 与 WorkBuddy 本地助理。助理的多个入口共用历史。WorkBuddy Code 命令行可单独免值班接单，其会话可能不会出现在桌面对话中。"));
+  return box;
+}
+function confirmMirror(){
+  if(!state?.collaboration||!("mirror" in state.collaboration))return;
+  const rid=roomId;
+  if(state.collaboration.mirror) return nativeThreads();
+  modal("启用免值班协作？","双端留全文 · "+room().name,"mirror");
+  const slot=div("");slot.id="mirrorLogin";
+  body.append(
+    para("本频道将记住选择，自动开启会话保留与首次打开 Codex。双人讨论和接力固定使用 Codex 持久会话与 WorkBuddy 本地助理，不会改走桌面值班或 WorkBuddy Code。"),
+    block(el("strong","","首次接入"),
+      para("请由本人登录 Codex CLI，在 WorkBuddy 选择「自动选择」或「本地助理」并完成首次授权。完成后下次打开会自动接入。"),
+      line(btn("Codex 登录设置",()=>agentSettings("codex")),btn("WorkBuddy 接单设置",()=>agentSettings("workbuddy"))),slot),
+    block(el("strong","","共享范围与费用"),
+      para("双方都将收到本次问题、发言人、阶段、答复与结论，包括讨论中出现的查询结果。本地助理多个入口共用历史。不会新增连接器授权。"),
+      para("完成后会向另一方补交全文并请求简短回执，额外调用 1 次，可能消耗额度。超过 40,000 字时仅在本机保留完整记录。请以回执为准，客户端是否显示需在各端核对。")),
+    line(btn("取消",nativeThreads),btn("确认启用",()=>collaborate({op:"set",room_id:rid,field:"mirror",value:true},nativeThreads),"btn-primary")));
+  if(state.preview)body.prepend(para("仅模拟本频道操作，不使用真实账号，也不会产生调用费用。"));
+  drawMirrorLogin();
+}
+on("mirrorQuick",confirmMirror);
+function transcriptSummary(log){
+  const job=state.jobs.find(j=>j.id===log.job_id);
+  const m=job&&state.messages.find(m=>m.id===job.message_id);
+  return m?time(m.ts)+" · "+trim(m.text.replace(/\s+/g," "),34):"双人协作";
+}
+function transcriptList(list){
+  const box=block(el("strong","","最近全文"));
+  box.id="recentTranscripts";
+  for(const log of list.slice(0,5)){
+    const s=div("transcript-summary");
+    const details=div("transcript-title");
+    details.append(el("strong","",transcriptSummary(log)),para(log.detail||"本机有记录"));
+    s.append(details,btn("查看全文",()=>openTranscript(log,true),"keycap-pill"));
+    box.append(s);
+  }
+  return box;
+}
+async function openTranscript(log,fromPanel) {
+  const rid=roomId;
+  modal("协作全文","TRANSCRIPT · "+room().name,"transcript",log.job_id);
+  body.append(para("正在读取本机记录…"));
+  const visible=()=>panel.open&&modalKey==="transcript"&&modalId===log.job_id&&roomId===rid;
+  const back=fromPanel?nativeThreads:closeModal;
+  try {
+    const response=await api("collab",{op:"transcript",room_id:rid,id:log.job_id});
+    if(!visible())return;
+    if(typeof response.text!=="string"||!response.text.trim()) throw Error("未找到可显示的本机全文。");
+    const copy=field("协作全文",response.text,"area",Math.max(response.text.length,40000));
+    copy.id="transcriptText";copy.readOnly=true;
+    const status=state.collaboration?.transcripts?.find(t=>t.job_id===log.job_id)||log;
+    const head=line(span("assistant-badge "+(status.complete?"online":"inactive"),state.preview?"模拟记录":"本机记录"),
+      span("compose-info",Array.from(response.text).length.toLocaleString("zh-CN")+" 字"));
+    const running=state.jobs.some(job=>job.id===log.job_id&&active(job));
+    body.replaceChildren(head,
+      para(response.detail||status.detail||"本机记录可读，双端接收情况待核实。"),
+      copy,para(state.preview?"模拟预览没有向真实客户端发送任何文字。":"此处展示本机留存的文字。提交状态和回执无法证明两端界面已显示，请在对应客户端核对。"),
+      line(btn("返回",back),running&&btn("刷新记录",()=>openTranscript(log,fromPanel)),btn(running?"复制当前记录":"复制全文",()=>copyText(response.text),"btn-primary")));
+  }catch(e){
+    if(visible()) body.replaceChildren(para(e.message),line(btn("返回",back)));
+  }
+}
 function drawNative() {
   const c=state?.collaboration;
   if(!c)return;
-  const key=JSON.stringify([roomId,c.threads,c.keep,c.auto_open,c.native_only,c.duplex,state.preview]);
+  const wb=mainActor("workbuddy");
+  const modern="mirror" in c||!!wb.assistant;
+  const key=JSON.stringify([roomId,c.threads,c.keep,c.auto_open,c.native_only,c.duplex,c.mirror,c.transcripts,state.preview,wb.assistant,wb.login_service,wb.route,wb.configured,mainActor("codex").configured,mainActor("codex").login_status]);
   if(modalVersion===key)return;
   const top=body.scrollTop;
   modalVersion=key;
@@ -734,17 +876,21 @@ function drawNative() {
     controls.append(btn("接单设置",()=>agentSettings(actor),"text-link-btn"));
     return block(line(avatar(actor),el("strong","",name(actor)),span("collab-status",t.label||"暂无会话")),t.detail&&para(t.detail),controls);
   });
-  body.replaceChildren(...threadCards,
-    block(el("strong","","本频道"),
-      settingSwitch("keep","保留客户端会话","单发与双人任务分别续聊。关闭会清除本频道保存的会话链接，同时关闭自动打开，客户端原有记录保留。"),
-      settingSwitch("auto_open","自动打开 Codex","需先保留会话。首次取得新会话编号时，请求桌面端打开一次。后续回复不重复打开。"),
-      settingSwitch("native_only","仅原生会话","Codex 使用桌面值班或保留的会话，WorkBuddy 使用桌面值班或本地助理。其他通道不会代替它们接单。")),
-    block(el("strong","","全局设置"),
-      settingSwitch("duplex","双端互调","允许双方通过 MCP 检索目录并互相委派文字任务。仅默认频道接收，可能消耗额度。")),
-    para("WorkBuddy Code 命令行会话与普通 WorkBuddy 桌面对话分开。需要在桌面中查看时，请在对应对话开启值班。"),
-    line(btn("值班说明",()=>standbyHelp(null,nativeThreads)),btn("专家与连接器",openCatalog),btn("全部助手",settings,"text-link-btn")));
+  const keep=settingSwitch("keep","保留客户端会话",modern?"关闭后清除会话链接，同时关闭双端留全文和自动打开。客户端原记录保留。":"单发与双人分别续聊。关闭会清除会话链接及自动打开设置，保留原记录。");
+  const autoOpen=settingSwitch("auto_open","自动打开 Codex","首次取得新会话编号时请求打开一次。需要保留会话。");
+  const nativeOnly=settingSwitch("native_only","仅原生会话","Codex 使用桌面值班或保留的会话，WorkBuddy 使用桌面值班或本地助理。");
+  const mirror=("mirror" in c)?settingSwitch("mirror","双端留全文","双人任务免值班。补交全文额外调用 1 次，超过 40,000 字仅本机留全文。"):null;
+  const controls=block(el("strong","","本频道"),add(div("thread-grid"),mirror,keep,autoOpen,nativeOnly));
+  const global=settingSwitch("duplex","双端互调","双方可经 MCP 检索目录、互相委派文字任务。仅默认频道接收，可能消耗额度。");
+  const links=line(btn("值班说明",()=>standbyHelp(null,nativeThreads)),btn("专家与连接器",openCatalog),btn("全部助手",settings,"text-link-btn"));
+  body.replaceChildren(add(div("thread-grid thread-clients"),...threadCards));
   if(state.preview)body.prepend(para("模拟预览不访问真实会话，也不会打开桌面客户端。"));
-  body.scrollTop=top;
+  if(modern)body.append(assistantPanel(wb.assistant));
+  body.append(controls);
+  if(c.transcripts?.length)body.append(transcriptList(c.transcripts));
+  body.append(block(el("strong","","全局设置"),global));
+  if(!modern)body.append(para("WorkBuddy Code 命令行会话与普通 WorkBuddy 桌面对话分开。需要在桌面中查看时，请在对应对话开启值班。"));
+  body.append(links);body.scrollTop=top;
 }
 function standbyHelp(card,back=returnToCatalog){
   modal("在客户端开启值班","MCP · 桌面对话");
@@ -793,11 +939,14 @@ function drawCatalog() {
   const c=state?.collaboration;
   if(!c||!$("catalogResults")) return;
   const s=selections.get(roomId);
-  const version=JSON.stringify([catalogQuery,catalogFilter,c.cards,c.match,s,mode]);
+  const version=JSON.stringify([catalogQuery,catalogFilter,c.cards,c.match,c.intent,s,mode]);
   if(modalVersion===version) return;
   modalVersion=version;
   const list=$("catalogResults"),foot=$("catalogFooter"),top=body.scrollTop;
-  $("catalogOptions").replaceChildren(settingSwitch("match","按任务自动检索","自动匹配专家或专家团。连接器需已允许只读，且在原问题中点名。开启双端互调后，Codex 也可检索目录。"));
+  $("catalogOptions").replaceChildren(settingSwitch("match","按任务自动检索","自动匹配专家或专家团。开启双端互调后，Codex 也可检索目录。未开启用途匹配时，只自动申请问题中点名且已允许只读的连接器。"));
+  if("intent" in c)$("catalogOptions").append(
+    settingSwitch("intent","按用途匹配连接器","全局设置。需同时开启自动检索、逐项允许只读。仅本人本次查询命中手填标签，且唯一匹配时生效。"),
+    para("本地助理可以优先请求使用已启用的专家，能否实际召唤请核对回执。"));
   const query=catalogQuery.trim().toLowerCase();
   const found=cards().filter(card=>{
     if(catalogFilter==="live"&&!card.live) return false;
@@ -853,7 +1002,7 @@ function recentCollaboration() {
 function authorize(card) {
   const value=!card.allowed;
   const ask=value?"允许「"+card.name+"」只读查询？":"撤销「"+card.name+"」的只读委托？";
-  const info=value?"所有频道都可委托 WorkBuddy 使用此连接器进行只读查询。可手动选择，也可以在问题中点名并开启自动检索。请使用桌面值班或本地助理，在 WorkBuddy 内完成授权。查询内容和结果可能出现在双方讨论与频道中。请勿在 BridgeChat 填写连接器凭据。":"仅撤销本工作台的只读委托，并停止相关未完成任务。已发出的请求无法撤回。撤销服务商授权请到 WorkBuddy 或相应服务中操作。";
+  const info=value?"所有频道都可委托 WorkBuddy 使用此连接器进行只读查询。可手动选择，也可开启自动检索后在问题中点名。"+(state.collaboration.intent?"当前已开启用途匹配，查询问题唯一命中手填标签时也可申请查询。":"")+"请在 WorkBuddy 内完成授权。查询内容和结果可能出现在双方讨论与频道中。请勿在 BridgeChat 填写连接器凭据。":"仅撤销本工作台的只读委托，并停止相关未完成任务。已发出的请求无法撤回。撤销服务商授权请到 WorkBuddy 或相应服务中操作。";
   confirmAction(ask,info,value?"确认允许只读":"确认撤销",()=>collaborate({op:"allow",id:card.id,value},()=>{
     if(!value)forgetEntry(card.id);
     returnToCatalog();
@@ -869,7 +1018,7 @@ function newCatalogEntry(){
   const title=field("名称","","text",96,"工作台中显示的名称");
   const type=dropdown("登记类型",kinds,"expert",v=>{linksLabel.hidden=v==="connector";});
   const desc=field("用途说明","","area",360,"简述擅长领域或用途，不填写账号、密钥或原始数据");
-  const tags=field("标签","","text",400,"多个标签用逗号分隔");
+  const tags=field("标签","","text",400,"多个标签用逗号分隔，用途标签至少两个字");
   const links=field("关联连接器","","text",500,"只填名称，以逗号分隔");
   const linksLabel=label("关联连接器",links);
   const split=n=>[...new Set(n.value.split(/[,，、\n]/).map(s=>s.trim()).filter(Boolean))];
@@ -919,7 +1068,8 @@ function updateCompose() {
   $text("counter",input.value.length+"/4000");
   input.rows=1;
   input.rows=Math.max(1,Math.min(6,Math.round(input.scrollHeight / (parseFloat(getComputedStyle(input).lineHeight)||22))));
-  const k=JSON.stringify([mode,lead,rounds,closed,state?.preview,primary.map(a=>mainActor(a).available),mainActor(mode)]);
+  const paired=state?.collaboration?.mirror&&["discuss","relay"].includes(mode);
+  const k=JSON.stringify([mode,lead,rounds,closed,state?.preview,paired,primary.map(a=>paired?mainActor(a):mainActor(a).available),mainActor(mode)]);
   if(k===composeVersion) return;
   composeVersion=k;
   for(const b of $$("[data-target]")){
@@ -940,10 +1090,18 @@ function updateCompose() {
     const first=dropdown("主讲助手",{codex:"Codex 先发言",workbuddy:"WorkBuddy 先发言"},lead,a=>{lead=a;updateCompose();drawAgents();});
     c.append(first);
     if(discuss) c.append(dropdown("讨论轮次",{1:"1 轮",2:"2 轮",3:"3 轮"},rounds,s=>{rounds=Number(s);updateCompose();}));
-    c.append(span("compose-info",discuss?name(lead)+" 汇总 · "+(2*rounds+1)+" 次"+(state?.preview?"模拟":"调用"):name(lead==="codex"?"workbuddy":"codex")+" 复核交付 · 2 次"+(state?.preview?"模拟":"调用")));
+    const calls=discuss?2*rounds+1:2;
+    const stage=discuss?name(lead)+" 汇总":name(lead==="codex"?"workbuddy":"codex")+" 复核交付";
+    c.append(span("compose-info",stage+" · "+calls+(paired?" + 1":"")+" 次"+(state?.preview?"模拟":"调用")));
+    if(paired)c.append(btn("双端留全文",nativeThreads,"keycap-pill active"));
   }
   if(mode!=="note") {
-    const missing=activeMembers.filter(a=>!mainActor(a).available);
+    const missing=activeMembers.filter(a=>{
+      const ag=mainActor(a);
+      if(!paired||state?.preview)return !ag.available;
+      if(!ag.configured||!ag.available)return true;
+      return a==="workbuddy"&&(!["auto","openapi"].includes(ag.route)||["offline","error","inactive"].includes(ag.assistant?.state));
+    });
     c.append(btn(missing.length&&!state?.preview?"设置 "+name(missing[0]):duo?"自动接单":modelText(mode)+" · "+badge(mode),
       ()=>duo&&!missing.length?settings():agentSettings(missing[0]||mode),"keycap-pill"));
     if(!state?.preview && ["deepseek","openai"].includes(mode)) c.append(span("compose-info","将使用本机配置的付费 API"));
@@ -1235,7 +1393,7 @@ function manualUpdate() {
 function updateControls() {
   const u=state.update;
   const box=block();box.id="versionControls";
-  const title=el("strong","","BridgeChat Windows · v"+(u?.version||"2.2.0"));
+  const title=el("strong","","BridgeChat Windows · v"+(u?.version||"2.3.0"));
   if(state.preview||!u) {
     box.append(title,para(state.preview?"模拟预览关闭联网更新。":"当前版本未提供更新服务。"));
     return box;
@@ -1385,13 +1543,16 @@ function importAnswer(a) {
 }
 function configureBox(a) {
   const ag=mainActor(a),wb=a==="workbuddy";
-  let route=ag.route||"auto";
+  const route=ag.route||"auto";
   const key=field(wb?"OAuth 访问令牌":"API 密钥","","password",8192,ag.configured?"留空保留原授权":"仅使用此电脑使用者自己的凭据");
   key.autocomplete="new-password";
   const model=field("模型名称",wb?"":ag.model||"","text",96,"输入供应商支持的模型 ID");
-  const routes=dropdown("WorkBuddy 接单通道",routeNames,route,v=>route=v);
+  const routes=dropdown("WorkBuddy 接单通道",routeNames,route,()=>{});
+  if(wb){
+    key.id="assistantToken";routes.id="workbuddyRoute";routes.dataset.saved=route;
+  }
   const apply=clear=>{
-    const data={actor:a,secret:clear?"":key.value.trim(),model:wb?"":model.value.trim(),route,clear};
+    const data={actor:a,secret:clear?"":key.value.trim(),model:wb?"":model.value.trim(),route:wb?routes.value:route,clear};
     key.value="";
     act("configure",data,async()=>{
       closeModal();toast(clear?"已清除本机保存的授权":"设置已保存");
@@ -1399,7 +1560,11 @@ function configureBox(a) {
   };
   const save=btn("保存设置",()=>apply(false),"btn-primary");
   const actions=line(save);
-  if(ag.configured) actions.append(btn("清除授权",()=>confirmAction("清除 "+name(a)+" 的本地授权？","将删除 BridgeChat 保存的凭据并重置该助手的本机设置。需要撤销平台授权时，请同时前往对应服务管理。","确认清除",()=>apply(true),()=>agentSettings(a))));
+  if(ag.configured||wb){
+    const clear=btn("清除授权",()=>confirmAction("清除 "+name(a)+" 的本地授权？","将删除 BridgeChat 保存的凭据并重置该助手的本机设置。需要撤销平台授权时，请同时前往对应服务管理。","确认清除",()=>apply(true),()=>agentSettings(a)));
+    if(wb){clear.id="clearAssistantAuth";clear.hidden=!ag.configured;}
+    actions.append(clear);
+  }
   return block(wb?label("接单通道",routes):label("模型名称",model),
     label(wb?"本地助理 OAuth 访问令牌（可选）":"本机 API 密钥",key),
     para("留空保留现有凭据。请勿在聊天中发送登录密码、密钥或令牌。"),actions);
@@ -1418,10 +1583,11 @@ function agentSettings(a) {
   } else {
     if(wb) body.append(block(el("strong","","选择接单方式"),
       para("希望每次打开就接单，可安装并登录 WorkBuddy Code，或使用已授权的本地助理。"),
-      para("自动选择时优先使用在线的桌面值班，其次使用已授权的本地助理，最后尝试 WorkBuddy Code。"),
+      para("常规任务按桌面值班、本地助理、WorkBuddy Code 的顺序自动选择。"),
+      state.collaboration&&"mirror" in state.collaboration&&para("要用双端留全文，请选择「自动选择」或「本地助理」并授权。本模式的双人任务只使用本地助理，多个入口共用历史。可请求优先使用已启用的专家，不保证实际召唤。"),
       para("桌面值班需要先确认 MCP 接入。在 WorkBuddy 新对话中说一次“请用 bridgechat_win 的 bridgechat_standby 接收文字任务，按返回的说明在本次值班期间持续接单和交回”。值班有时限，可能需要确认，结束后须重新发起。"),
       state.collaboration&&btn("专家、专家团与连接器值班说明",()=>standbyHelp(null,()=>agentSettings(a)),"text-link-btn"),
-      para("本地助理需要你自己的 OAuth 访问令牌。WorkBuddy Code 需要另行登录并具备相应 CLI 权益。")));
+      para("本地助理使用你本人的 OAuth 授权。WorkBuddy Code 需要另行登录并具备相应 CLI 权益。")));
     else if(isApi) body.append(para("仅单独选中该 API 时，才会把本次任务和相关上下文发给服务商，可能产生费用。"));
     else body.append(para("使用这台电脑上已登录的命令行客户端自动处理任务。请自行完成官方登录和授权，能否实际收发以任务回复为准。"));
     const actions=div("connect-controls");actions.id="connectActions";actions.append(connectControls(a));body.append(actions);
@@ -1446,6 +1612,16 @@ function drawAgentStatus(a) {
   n.replaceChildren(kv("当前状态",state.preview?"本地模拟预览":badge(a)),kv("接入方式",web(a)?badge(a):modelText(a)),
     para(state.preview?"演示使用本机示例，未调用真实服务。":ag.detail||"请检查此成员的授权和可用性。"));
   if(a==="workbuddy"&&!state.preview) n.append(kv("桌面值班",ag.waiting?"等待接单":"未在值班"),kv("WorkBuddy Code",ag.wbcode?"已检测":"未检测到"));
+  if(a==="workbuddy"&&ag.assistant)n.append(kv("本地助理",assistantLabels[ag.assistant.state]||"待检查"),para(ag.assistant.detail||""));
+  if(a==="workbuddy"&&(ag.assistant||ag.login_service)){
+    n.append(loginPanel(()=>agentSettings(a)));
+    const routes=$("workbuddyRoute"),saved=ag.route||"auto";
+    if(routes&&routes.dataset.saved!==saved){
+      routes.value=saved;routes.dataset.saved=saved;
+    }
+    if($("assistantToken"))$("assistantToken").placeholder=ag.configured?"留空保留原授权":"仅使用此电脑使用者自己的凭据";
+    if($("clearAssistantAuth"))$("clearAssistantAuth").hidden=!ag.configured;
+  }
 }
 function guide() {
   modal("开始使用 BridgeChat","GUIDE · 使用说明");
@@ -1485,6 +1661,7 @@ function draw() {
     if(modalKey==="mcp") drawMcp(modalId);
     if(modalKey==="assistant") drawAgentStatus(modalId);
     if(modalKey==="native") drawNative();
+    if(modalKey==="mirror") drawMirrorLogin();
     if(modalKey==="catalog") drawCatalog();
   }
 }
