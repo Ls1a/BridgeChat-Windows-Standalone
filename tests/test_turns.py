@@ -79,6 +79,13 @@ class Queue(unittest.TestCase):
             for j in range(1,index+1):
                 self.assertIn(f"答复第{j}步",prompt)
 
+    def test_custom_twenty_rounds(self):
+        self.ws.api("send",dict(request_id="twenty",text="核实",rounds=20))
+        state=self.wait()
+        self.assertEqual((len(self.prov.calls),state["jobs"][0]["steps"]),(41,41))
+        self.assertEqual(state["jobs"][0]["status"],"done")
+        self.assertEqual(sum(m["conclusion"] for m in state["messages"]),1)
+
     def test_retry_only_remaining_step(self):
         self.prov.fail=2
         jid=self.ws.api("send",dict(request_id="once",text="试一下"))["job_id"]
@@ -153,7 +160,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(len(self.prov.calls),3)
 
     def test_rejects_invalid_or_forged_actions(self):
-        for p in [dict(mode="invalid"),dict(rounds=True),dict(lead="muse"),dict(rounds=4),
+        for p in [dict(mode="invalid"),dict(rounds=True),dict(lead="muse"),dict(rounds=21),dict(rounds=0),dict(rounds=2.5),
                   dict(mode="direct",target="chatgpt"),dict(mode="direct",target="user")]:
             self.assertRaises(ValueError,self.ws.api,"send",dict(request_id="v",text="问题",**p))
         self.assertRaises(ValueError,self.ws.api,"import",dict(request_id="v",actor="codex",text="伪造"))

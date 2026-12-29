@@ -148,3 +148,4 @@ def confirm(studio,job,prior,routing,cancel):
                                              (jid,job["attempt"])).fetchone():
             return
         finish(db,jid,detail,verified)
+    return verified

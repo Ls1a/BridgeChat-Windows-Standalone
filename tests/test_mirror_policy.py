@@ -52,17 +52,156 @@ class Policies(unittest.TestCase):
             data.update(mode="direct",target="workbuddy")
         data.update(opts)
         out=self.ws.api("send",data)
+        self.wait()
+        return out
+
+    def wait(self):
         worker=self.ws.studio.worker
         if worker:
             worker.join(5)
             self.assertFalse(worker.is_alive())
-        return out
+
+    def fake_pair(self):
+        self.p.enabled=True
+        self.p.preview=False
+        self.p.watch=Mock()
+        self.p.watch_codex=Mock()
+        self.p.inspect=Mock(return_value={
+            "codex":dict(configured=True,waiting=True),
+            "workbuddy":dict(wbcode=True,waiting=True,configured=True,route="openapi")})
+        self.p.cli=Mock()
+        self.p.cli.run_session.side_effect=lambda tool,msg,cancel,scope,sid: ("模拟回复 "+tool,sid or "test-"+tool)
+        return self.p.cli
+
+    def test_desktop_pair_channel_consent_keep_and_exclusive_modes(self):
+        other=self.ws.api("room",dict(action="new",name="另一个频道"))["room_id"]
+        self.assertFalse(self.record()["desktop_pair"])
+        self.switch("mirror")
+        self.switch("auto_open")
+        self.switch("desktop_pair")
+        opt=self.record()
+        self.assertTrue(opt["desktop_pair"] and opt["keep"])
+        self.assertFalse(opt["auto_open"] or opt["mirror"])
+        self.assertFalse(self.ws.state(other)["collaboration"]["desktop_pair"])
+        self.switch("native_only")
+        with self.assertRaisesRegex(ValueError,"保留"):
+            self.switch("keep",False)
+        self.switch("mirror")
+        self.assertFalse(self.record()["desktop_pair"])
+        self.switch("keep",False)
+        self.switch("native_only")
+        with self.assertRaisesRegex(ValueError,"仅原生会话"):
+            self.switch("desktop_pair")
+        self.assertFalse(self.record()["desktop_pair"])
+        self.assertTrue(self.record()["native_only"])
+        self.switch("native_only",False)
+        self.switch("desktop_pair")
+        self.assertFalse(self.record()["keep"])
+
+        with self.assertRaisesRegex(ValueError,"保留"):
+            self.switch("native_only")
+
+    @patch("partners.duty.offers",return_value=[dict(sid="standby",cards=[])])
+    @patch("partners.duty.submit",return_value="桌面已复核")
+    def test_desktop_pair_uses_workbuddy_only_without_changing_other_routes(self,submit,offers):
+        cli=self.fake_pair()
+        before=self.p.settings("workbuddy")
+        other=self.ws.api("room",dict(action="new",name="普通频道"))["room_id"]
+        self.switch("desktop_pair")
+        self.switch("native_only")
+        self.send(dual=True)
+        self.assertEqual(self.ws.state()["jobs"][-1]["status"],"done")
+        self.assertTrue(offers.called)
+        submit.assert_called_once()
+        self.assertEqual(submit.call_args.args[1],"workbuddy")
+        self.assertEqual(submit.call_args.kwargs["sid"],"standby")
+        self.switch("native_only",False)
+        runs=cli.run_session.call_args_list
+        self.assertEqual([r.args[0] for r in runs],["codex","codex"])
+        self.assertEqual(runs[-1].args[3:],(runs[0].args[3],"test-codex"))
+        self.assertFalse(self.record()["transcripts"])
+        cli.open_session.assert_not_called()
+        self.p.select.assert_not_called()
+        self.p.call.assert_not_called()
+        self.assertEqual(self.p.settings("workbuddy"),before)
+        self.send()
+        self.assertEqual(self.p.call.call_args.args[:2],("workbuddy","openapi"))
+        self.p.select.return_value={"codex":("api","模拟"),"workbuddy":("openapi","模拟")}
+        self.send(dual=True,room_id=other)
+        self.assertEqual(self.ws.state(other)["jobs"][-1]["status"],"done")
+        self.assertEqual(self.p.select.call_count,2)
+        self.assertEqual(cli.run_session.call_count,2)
+
+    @patch("partners.duty.offers",return_value=[dict(sid="standby",cards=[])])
+    @patch("partners.duty.submit",return_value="桌面起草")
+    def test_desktop_pair_ephemeral_relay_when_history_disabled(self,submit,offers):
+        cli=self.fake_pair()
+        self.switch("keep",False)
+        self.switch("desktop_pair")
+        self.send(dual=True,mode="relay",lead="workbuddy")
+        self.assertEqual(self.ws.state()["jobs"][-1]["status"],"done")
+        submit.assert_called_once()
+        self.assertEqual(submit.call_args.args[1],"workbuddy")
+        self.assertEqual([r.args[1] for r in self.p.call.call_args_list],["codex"])
+        cli.run_session.assert_not_called()
+        self.p.select.assert_not_called()
+
+    def test_desktop_pair_blocks_connectors_missing_tools_and_paused_clients_before_dispatch(self):
+        cli=self.fake_pair()
+        self.switch("desktop_pair")
+        key=self.add("时间安排")
+        self.send(dual=True)
+        self.assertIn("复制口令",self.ws.state()["jobs"][-1]["detail"])
+        with patch("partners.duty.offers",return_value=[dict(sid="standby",cards=[])]):
+            self.send(dual=True,connector_ids=[key])
+        self.assertIn("连接器",self.ws.state()["jobs"][-1]["detail"])
+        for actor,field,label in (("codex","configured","Codex CLI"),("workbuddy","waiting","双人设置")):
+            with self.subTest(actor=actor):
+                info=self.p.inspect.return_value[actor]
+                info[field]=False
+                self.send(dual=True)
+                self.assertIn(label,self.ws.state()["jobs"][-1]["detail"])
+                info[field]=True
+        (self.ws.room.root/"workbuddy.paused").touch()
+        self.send(dual=True)
+        self.assertIn("暂停",self.ws.state()["jobs"][-1]["detail"])
+        self.assertTrue(all(j["status"]=="failed" for j in self.ws.state()["jobs"]))
+        cli.run_session.assert_not_called()
+        self.p.select.assert_not_called()
+        self.p.call.assert_not_called()
+
+    @patch("partners.duty.offers",return_value=[dict(sid="standby",cards=[])])
+    @patch("partners.duty.submit",side_effect=[RuntimeError("模拟中断"),"复核"])
+    def test_desktop_pair_retry_stays_on_original_route_and_resumes_only_missing_steps(self,submit,offers):
+        cli=self.fake_pair()
+        cli.run_session.side_effect=[("初稿","draft"),("结论","draft")]
+        self.switch("desktop_pair")
+        sent=self.send(dual=True)
+        self.assertEqual(self.ws.state()["jobs"][-1]["status"],"failed")
+        self.switch("mirror")
+        self.ws.api("retry",dict(id=sent["job_id"]))
+        self.wait()
+        failed=self.ws.state()["jobs"][-1]
+        self.assertEqual(failed["status"],"failed")
+        self.assertIn("WorkBuddy 桌面值班",failed["detail"])
+        self.assertEqual(cli.run_session.call_count,1)
+        submit.assert_called_once()
+        self.switch("desktop_pair")
+        self.ws.api("retry",dict(id=sent["job_id"]))
+        self.wait()
+        self.assertEqual(self.ws.state()["jobs"][-1]["status"],"done")
+        self.assertEqual([r.args[0] for r in cli.run_session.call_args_list],["codex","codex"])
+        self.assertEqual(submit.call_count,2)
+        self.assertEqual(cli.run_session.call_args.args[4],"draft")
+        self.p.select.assert_not_called()
+        self.p.call.assert_not_called()
 
     def test_per_channel_consent_and_no_fallback(self):
         self.assertFalse(self.record()["intent"] or self.record()["mirror"])
         self.switch("keep",False)
         self.switch("mirror")
-        self.assertTrue(all(self.record()[k] for k in ("mirror","keep","auto_open")))
+        self.assertTrue(all(self.record()[k] for k in ("mirror","keep")))
+        self.assertFalse(self.record()["auto_open"])
         other=self.ws.api("room",dict(action="new",name="材料起草"))["room_id"]
         self.assertFalse(self.ws.state(other)["collaboration"]["mirror"])
         sent=self.send(dual=True)

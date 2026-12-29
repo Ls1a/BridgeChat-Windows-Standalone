@@ -47,6 +47,7 @@ _TOOLS = [
           {"id":{"type":"string","pattern":"^p_[a-f0-9]{24}$"},"wait_seconds":{"type":"integer","minimum":0,"maximum":20}},["id"],readonly=True),
     _tool("standby", "仅在用户明确开启值班时使用。等待本端文字任务，收到后按返回说明交回，最多值班 30 分钟。", 
           {"seconds":{"type":"integer","minimum":1,"maximum":35},
+           "shift":{"type":"string","pattern":"^[0-9a-f]{16}$","description":"WorkBuddy 自动值班每次均传入用户指定的班次编号。手动值班省略。"},
            "expert":{"type":"string","description":"当前 WorkBuddy 对话已启用的专家名称"},
            "team":{"type":"string","description":"当前 WorkBuddy 专家团名称，与 expert 二选一"},
            "connectors":{"type":"string","description":"可用的只读连接器名称，以英文逗号分隔"}}),

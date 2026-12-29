@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import subprocess
 import threading
 import time
 
@@ -17,6 +18,7 @@ from room import Room
 from providers import Providers
 from turns import Studio
 from updater import Updater
+from pairing import PairOptions
 
 ASSETS = {
     "index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8",
@@ -45,6 +47,7 @@ class Workspace:
         self.check_lock = threading.Lock()
         self.refresh_apps = 0
         self.updates = Updater(self)
+        self.pairs = PairOptions(self)
 
     def selftest(self):
         if not self.check_lock.acquire(False):
@@ -98,7 +101,7 @@ class Workspace:
                 result["clients"][client].update(self.clients[client])
             result.update(autostart=not self.autostart_off.exists(), selftest=self.test)
         result["update"]=self.updates.snapshot()
-        return self.studio.state(result, rid)
+        return self.pairs.snapshot(self.studio.state(result, rid),rid)
 
     def api(self, name, payload):
         if not isinstance(payload, dict):
@@ -112,6 +115,14 @@ class Workspace:
             return self.updates.handle(payload["action"])
         if self.updates.blocked:
             raise ValueError("安装更新中，请等待工作台重新打开。")
+        if name=="pair":
+            return self.pairs.run(payload,_permit)
+        if name=="guide" and not payload:
+            try:
+                os.startfile(str(HERE/"快速开始.html"))
+            except (OSError,AttributeError):
+                raise ValueError("无法打开教程，请从开始菜单打开 BridgeChat 的「快速开始」。") from None
+            return {}
         if name in ("collab","send","import","stop","retry","room","note","conclusion"):
             with self.studio.lock:
                 if self.updates.blocked:
@@ -261,12 +272,44 @@ class LocalHTTP(ThreadingHTTPServer):
         pass
 
 
+_desktop=None
+
+
+def _permit(pid):
+    if _desktop and _desktop.poll() is None:
+        _desktop.stdin.write(("permit:"+str(pid)+"\n").encode("ascii"))
+        _desktop.stdin.flush()
+        time.sleep(.15)
+
+
 def _show(url):
-    # Default browser keeps the Windows user's chosen browser and accessibility settings.
+    # Pass the private loopback entry via a pipe, never through argv or browser history.
+    global _desktop
     try:
-        os.startfile(url)
+        if _desktop and _desktop.poll() is None:
+            try:
+                _desktop.stdin.write(b"show\n")
+                _desktop.stdin.flush()
+                return
+            except OSError:
+                pass
+        _desktop=subprocess.Popen([str(HERE/"BridgeChat.exe")],cwd=HERE,stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True)
+        _desktop.stdin.write(url.encode("ascii")+b"\n")
+        _desktop.stdin.flush()
     except OSError:
-        raise RuntimeError("无法打开本机页面。请先在 Windows 设置里指定默认浏览器，再打开工作台。") from None
+        raise RuntimeError("无法打开桌面窗口，请重新安装 BridgeChat 并确认 WebView2 运行时可用。") from None
+
+
+def _close_desktop():
+    global _desktop
+    if _desktop:
+        try:
+            _desktop.stdin.close()
+            _desktop.wait(timeout=3)
+        except (OSError,subprocess.TimeoutExpired):
+            pass
+        _desktop=None
 
 
 def start(data, make_manager, show=_show, factory=Workspace):
@@ -332,6 +375,8 @@ def start(data, make_manager, show=_show, factory=Workspace):
                 for thread in probes:
                     thread.join()
         finally:
+            if show is _show:
+                _close_desktop()
             if lock.owned:
                 stop.unlink(missing_ok=True)
             lock.close()

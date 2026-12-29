@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>第一次双人讨论 · BridgeChat 快速开始</title>
+<style>
+:root{
+  --paper:#f9f7f0;--ink:#202923;--muted:#535f58;--line:#c9cfc4;
+  --green:#09604e;--red:#a13f27;--wash:#e8efe8;
+  --book:"Noto Serif SC","华文中宋","STZhongsong","Songti SC",serif;
+  --code:"Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.76 "Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere}
+header,main,footer{width:min(1060px,90%);margin:auto}
+header,nav,.brand,.meta,footer{display:flex;align-items:center;flex-wrap:wrap}
+header,footer,.meta{justify-content:space-between;gap:12px}
+header{padding:20px 0;border-bottom:1px solid var(--ink)}
+.brand{gap:10px;font:bold 23px/1.4 Constantia,Georgia,serif;letter-spacing:-.5px}
+.brand span{border-left:1px solid var(--line);padding-left:12px;font:14px/1.3 "Microsoft YaHei UI",sans-serif;letter-spacing:.08em}
+nav{gap:6px 23px;font-size:14px}
+a{color:var(--green);text-decoration-thickness:1px;text-underline-offset:4px}
+nav a{color:var(--ink);text-decoration:none}
+a:hover{color:var(--red);text-decoration:underline}
+:focus-visible{outline:3px solid var(--red);outline-offset:5px}
+h1,h2,h3,p,ul,ol,dl,dd,blockquote{margin:0}
+h1,h2{font-family:var(--book);line-height:1.3}
+h1{font-size:clamp(30px,4.3vw,50px);letter-spacing:.015em;margin:28px 0 10px}
+h2{font-size:clamp(23px,3vw,30px)}
+h3{font-size:18px;line-height:1.55;margin-bottom:5px}
+strong{color:#114f41}
+.intro{color:var(--muted);font-size:16px}
+.opening{display:grid;grid-template-columns:1.24fr 1fr;gap:6%;margin:28px 0 32px}
+.steps,.timeline{list-style:none;padding:0}
+.steps li{display:grid;grid-template-columns:3.1rem 1fr;gap:12px;border-top:1px solid var(--line);padding:18px 0}
+.number{font:italic 31px/1 Constantia,Georgia,serif;color:var(--green)}
+.steps p,.text p,dd{color:var(--muted)}
+.steps li:last-child{padding-bottom:0}
+code,kbd{font: .93em var(--code)}
+code{color:var(--green)}
+kbd{background:var(--paper);border:1px solid #b1bba9;border-bottom-width:2px;border-radius:4px;padding:1px 5px}
+.sample{align-self:start;background:var(--wash);border-top:3px solid var(--green);padding:21px 26px 24px}
+.meta{font-weight:700;color:var(--green)}
+.meta small{font-weight:400;font-size:13px;color:var(--muted)}
+blockquote{margin:13px 0;padding:15px 18px;background:#fffefa;font:18px/1.7 var(--book);user-select:all;cursor:text}
+.passphrase{font:16px/1.7 "Microsoft YaHei UI","PingFang SC",sans-serif;overflow-wrap:anywhere;border-left:3px solid var(--green)}
+.hint{font-size:14px;color:var(--muted)}
+.sample h3{margin:20px 0 12px;font-size:16px}
+.timeline li{position:relative;padding:0 0 13px 24px;font-size:15px;line-height:1.55}
+.timeline li:before{content:"";position:absolute;left:0;top:6px;width:10px;height:10px;border-radius:50%;background:var(--green)}
+.timeline li:not(:last-child):after{content:"";position:absolute;top:16px;left:4px;bottom:-6px;border-left:1px solid #749083}
+.timeline li:nth-child(2):before{background:var(--red)}
+.timeline li:nth-child(2) strong{color:var(--red)}
+.timeline li:last-child{padding-bottom:0}
+.timeline strong{display:inline-block;min-width:6.9em}
+.check{border-left:3px solid var(--red);padding-left:15px;margin:0 0 32px}
+.check b{color:var(--red);margin-right:6px}
+.chapter{display:grid;grid-template-columns:27% 1fr;gap:4%;padding:32px 0 36px;border-top:1px solid var(--ink);scroll-margin-top:12px}
+.tag{font:14px/1.4 var(--code);letter-spacing:.08em;color:var(--green);margin-bottom:7px}
+.text article+article,.faqs>div+div{padding-top:16px;margin-top:16px;border-top:1px solid var(--line)}
+.text article p+p{margin-top:7px}
+.faqs dt{font-weight:700;margin-bottom:4px}
+.refs{display:flex;flex-wrap:wrap;gap:8px 23px;list-style:none;padding:0;margin-top:8px}
+footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);font-size:14px}
+@media(max-width:820px){
+  .opening,.chapter{grid-template-columns:1fr;gap:22px}
+  .opening{margin:22px 0}.chapter{padding:24px 0}
+  .heading{display:flex;gap:12px;align-items:baseline}.tag{margin:0}
+  nav{gap:6px 17px}
+}
+@media(max-width:480px){
+  body{font-size:15px}.intro{font-size:15px}
+  header{padding:15px 0}.steps li{grid-template-columns:2.15rem 1fr;gap:8px}
+  .number{font-size:25px}.sample{padding:17px}
+  .timeline strong{min-width:0;margin-right:10px}
+  .refs{display:grid;gap:7px}
+}
+@page{size:A4;margin:15mm}
+@media print{
+  body{background:white;color:black;font-size:10.5pt;line-height:1.55}
+  header,main,footer{width:100%}
+  header{padding:0 0 8pt}nav,.screen,footer a{display:none}
+  h1{font-size:25pt;margin:15pt 0 6pt}h2{font-size:16pt}h3{font-size:12pt}
+  .intro,.timeline li,.hint,footer{font-size:10pt}
+  .opening{grid-template-columns:1.12fr 1fr;gap:20pt;margin:15pt 0}
+  .steps li{grid-template-columns:22pt 1fr;gap:8pt;padding:10pt 0}
+  .number{font-size:18pt}.sample{border:1px solid #888;padding:11pt}
+  blockquote{font-size:12pt;margin:6pt 0;padding:5pt 0}
+  .timeline strong{display:block}.timeline li{padding-bottom:6pt}
+  .check{margin-bottom:16pt}
+  .chapter{grid-template-columns:1fr;gap:10pt;padding:14pt 0}
+  .heading{display:flex;align-items:baseline;gap:10pt}.tag{margin:0}
+  .text article+article,.faqs>div+div{margin-top:8pt;padding-top:8pt}
+  .passphrase{font-size:10pt;padding-left:9pt}
+  #modes{break-before:page}
+  article,.faqs>div,.sample,.steps li,.refs li{break-inside:avoid}
+  .refs{display:block}.refs a::after{content:"  " attr(href);font:8pt var(--code)}
+  footer{padding:9pt 0 0}
+}
+</style>
+</head>
+<body id="top">
+<header>
+  <div class="brand">
+    <svg width="40" height="27" viewBox="0 0 40 27" aria-hidden="true" fill="none" stroke-width="3">
+      <path d="M17 6H11a8 8 0 0 0 0 16h4l6-8" stroke="#09604e"/>
+      <path d="M23 21h6a8 8 0 0 0 0-16h-4l-6 8" stroke="#a13f27"/>
+      <circle cx="11" cy="6" r="3" fill="#09604e"/><circle cx="29" cy="21" r="3" fill="#a13f27"/>
+    </svg>
+    BridgeChat <span>快速开始</span>
+  </div>
+  <nav aria-label="教程目录">
+    <a href="#start">首次使用</a><a href="#history">开启值班</a><a href="#modes">模型与轮数</a><a href="#help">常见问题</a>
+  </nav>
+</header>
+<main>
+  <section id="start" aria-labelledby="title">
+    <h1 id="title">第一次用，跟着做三步</h1>
+    <p class="intro">先在电脑上安装并登录 <a href="https://www.workbuddy.cn/" target="_blank" rel="noopener noreferrer">WorkBuddy 桌面版</a>。双击 <strong>BridgeChat 安装程序（.exe）</strong>，安装完成后工作台会自动打开。以后直接点桌面上的 <strong>BridgeChat Windows</strong>。如果收到的是压缩包，请先解压。</p>
+    <div class="opening">
+      <ol class="steps">
+        <li>
+          <span class="number" aria-hidden="true">01</span>
+          <div><h3>在 BridgeChat 配置两位助手</h3>
+          <p>首次打开空白工作台，会弹出「开始双人讨论」。已有频道可点「双人设置」。点<strong>「一键配置双人讨论」</strong>，首次使用再点<strong>「登录 Codex」</strong>，按官方提示完成登录。</p></div>
+        </li>
+        <li>
+          <span class="number" aria-hidden="true">02</span>
+          <div><h3>点「一键开启值班」</h3>
+          <p>先保存 WorkBuddy 里的草稿，确保输入框没有文字或附件。点击后，工作台会在 WorkBuddy 新对话里自动发送值班口令。<strong>操作时让 WorkBuddy 保持在前台，先别切换窗口。</strong></p>
+          <p>首次遇到信任提示，请核对<a href="#trust">本机连接名称</a>后由本人确认。</p></div>
+        </li>
+        <li>
+          <span class="number" aria-hidden="true">03</span>
+          <div><h3>回到 BridgeChat 发问题</h3>
+          <p>等到显示<strong>「正在值班」</strong>，点「去双人讨论」输入自己的问题，或点「填入示例」。检查内容后点一次<strong>「发送」</strong>，保持两个窗口打开。</p></div>
+        </li>
+      </ol>
+      <aside class="sample" aria-label="示例问题和预期回复">
+        <div class="meta">可以先试这句话 <small>发给 BridgeChat</small></div>
+        <blockquote tabindex="0">请写一则 60 字以内的读书会预告。已确定周三下午举行，地点另行通知。请检查有没有加入未确认的信息。</blockquote>
+        <p class="hint">选择「双人讨论」，由 Codex 主讲，先试 1 轮。</p>
+        <h3>发一次，依次看三条回复</h3>
+        <ol class="timeline">
+          <li><strong>Codex</strong>先写一版通知</li>
+          <li><strong>WorkBuddy</strong>核对时间和地点</li>
+          <li><strong>Codex</strong>给出最后的通知</li>
+        </ol>
+      </aside>
+    </div>
+    <p class="check"><b>下一题直接发。</b> 显示「正在值班」时，不用重复开启。一次值班最长 30 分钟。看到结束提示，点「一键开启值班」即可。</p>
+  </section>
+  <section class="chapter" id="history" aria-labelledby="history-title">
+    <div class="heading"><p class="tag">01</p><h2 id="history-title">开启值班</h2></div>
+    <div class="text">
+      <article id="trust"><h3>一直在「等待接单」，怎么办？</h3>
+        <p>先看 WorkBuddy 是否在等你确认。首次出现信任提示，请本人核对本机连接 <code>bridgechat_win</code> 和用途后再确认。「等待接单 · 刷新」只查看进度。首次安装或更新后若提示找不到工具，请保存工作，完整退出再重启 WorkBuddy。</p>
+      </article>
+      <article><h3>自动开启失败，怎么手动做？</h3>
+        <p>先看 WorkBuddy 是否已经收到口令，避免重复发送。<strong>手动复制仅适用于「跟随客户端」。</strong>如果指定了 WorkBuddy 模型，请用「一键开启值班」，或先在「模型与思考」改回「跟随客户端」并保存。</p>
+        <p>在「双人设置」点「复制口令并打开 WorkBuddy」或「复制值班口令」。到 WorkBuddy 新对话按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，再按回车。也可复制下面整段话。</p>
+        <blockquote class="passphrase" tabindex="0">请用 bridgechat_win 的 bridgechat_standby 开始值班，不指定专家、团队或连接器。收到任务后只做文字回复，用 bridgechat_deliver 交回结果，再继续等待。收到 end 或我叫停时结束。</blockquote>
+      </article>
+    </div>
+  </section>
+  <section class="chapter" id="modes" aria-labelledby="modes-title">
+    <div class="heading"><p class="tag">02</p><h2 id="modes-title">模型与轮数</h2></div>
+    <div class="text">
+      <article><h3>第一次用，保留默认设置即可</h3>
+        <p>想调整时，等本频道任务结束，点「双人设置」里的<strong>「模型与思考」</strong>。设置只用于本频道接下来的双人讨论和接力。</p>
+        <p>点「刷新 Codex 模型」从本机 Codex 读取可选项。点「刷新 WorkBuddy 模型」从桌面版菜单读取。操作时让 WorkBuddy 保持在前台，输入框里不要留草稿或附件。</p>
+        <p>选好模型，再选「思考强度」。若没读到 WorkBuddy 可选档位，可点「重读强度」或保留默认。点「保存设置」。<strong>换了 WorkBuddy 模型或思考强度后，重新点「一键开启值班」</strong>，等到「正在值班」再发题。能否使用以账号权限和实际回复为准。</p>
+      </article>
+      <article><h3>怎样调整讨论轮数？</h3>
+        <p>点输入框下方的轮数，选「自定义…」，输入 <strong>1 至 20</strong> 的整数，点「应用轮数」。每轮两人各发言一次，最后由主讲汇总。1 轮预计调用 3 次，5 轮预计 11 次，20 轮预计 41 次。轮数越多，等待时间和账号用量越高。超过 3 轮时，请核对预计次数再点「确认发送」。</p>
+      </article>
+      <article><h3>在哪里看结果？</h3>
+        <p>回原频道看全部回复，在「任务记录」核对是否「已完成」。一键配置后无需打开 Codex 窗口。值班最长 30 分钟或 60 次等待，可能提前结束。用完可在 WorkBuddy 值班对话里说「停止值班」。</p>
+      </article>
+    </div>
+  </section>
+  <section class="chapter" id="help" aria-labelledby="help-title">
+    <div class="heading"><p class="tag">03</p><h2 id="help-title">常见问题</h2></div>
+    <dl class="faqs">
+      <div><dt>点了配置，怎么还要等？</dt>
+        <dd>工作台会复用已有的 Codex 工具，缺少时从官方来源自动安装。请保持联网，预留 1.5 GB 空间。安装完点「登录 Codex」，由本人在官方窗口登录。WorkBuddy 桌面版需要先自行安装和登录。</dd></div>
+      <div><dt>WorkBuddy 提示积分用完，怎么办？</dt>
+        <dd>打开「模型与思考」，点「刷新 WorkBuddy 模型」。如果菜单当时有标明「限时免费」的选项，可以选它，保存后再点「一键开启值班」。即使标有「限时免费」，额度耗尽的账号仍可能被中断。遇到这种情况请等额度恢复，无需反复点。显示「等待接单」时先等本次确认结束。工作台不会代为购买积分或自动改模型。</dd></div>
+      <div><dt>只收到第一条回复，怎么办？</dt>
+        <dd>先查「任务记录」。仍在运行就等一等，并确认 WorkBuddy 对话保持打开。若任务已失败或停止，先看两位助手是否已经答复。恢复登录或值班后，在<strong>原任务</strong>点「重试」，从未完成的一步继续。重复发送可能重复计费。</dd></div>
+      <div><dt>要不要开「双端留全文」？</dt>
+        <dd>日常讨论不用开。它是给已获授权账号的高级设置，需要管理员配置授权服务和 WorkBuddy 本地助理，会替代普通桌面值班，并额外调用一次。工作台本身已保留本次讨论。</dd></div>
+      <div><dt>什么内容可以讨论？</dt>
+        <dd>问题、引用、同组上次问答节选和本轮发言可能交给相应服务处理。只发允许共享的文字，勿发送涉密材料、个人隐私、密码或验证码。使用助手可能消耗账号额度。</dd></div>
+    </dl>
+  </section>
+  <section class="chapter" aria-labelledby="docs-title">
+    <div class="heading"><p class="tag">04</p><h2 id="docs-title">登录与帮助</h2></div>
+    <div>
+      <p class="hint">登录请从工作台或 WorkBuddy 桌面版发起。下方是官方入口，打开时需要联网。本教程可离线阅读，按 Ctrl + P 打印。</p>
+      <ul class="refs">
+        <li><a href="https://www.workbuddy.cn/" target="_blank" rel="noopener noreferrer">WorkBuddy 官网与桌面版下载</a></li>
+        <li><a href="https://chatgpt.com/auth/login" target="_blank" rel="noopener noreferrer">ChatGPT 账号登录</a></li>
+        <li><a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noopener noreferrer">Codex 官方说明</a></li>
+      </ul>
+    </div>
+  </section>
+</main>
+<footer>
+  <span>BridgeChat Windows · 2.3.2 桌面版</span>
+  <a href="#top">回到开头 ↑</a>
+</footer>
+</body>
+</html>

@@ -115,7 +115,7 @@ class Collaboration(unittest.TestCase):
     def test_channel_preferences_global_flags_and_restart(self):
         initial = self.state()
         self.assertTrue(initial["keep"] and initial["match"])
-        self.assertTrue(initial["auto_open"])
+        self.assertFalse(initial["auto_open"])
         self.assertFalse(initial["native_only"] or initial["duplex"])
         rid = self.ws.api("room", dict(action="new", name="新频道"))["room_id"]
         self.toggle("auto_open", True)
@@ -131,7 +131,7 @@ class Collaboration(unittest.TestCase):
         self.ws = self.create()
         local, other = self.state(), self.state(rid)
         self.assertTrue(local["native_only"] and other["keep"])
-        self.assertTrue(other["auto_open"])
+        self.assertFalse(other["auto_open"])
         self.assertFalse(local["keep"] or other["native_only"])
         for record in (local, other):
             self.assertTrue(record["duplex"])

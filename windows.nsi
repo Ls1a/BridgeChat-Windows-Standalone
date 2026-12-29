@@ -86,6 +86,7 @@ Section "BridgeChat"
   CreateDirectory "$SMPROGRAMS\BridgeChat Windows"
   CreateShortcut "$SMPROGRAMS\BridgeChat Windows\${LINK}" "${PY}" '${ARGS}' "$INSTDIR\app\static\bridgechat.ico"
   CreateShortcut "$SMPROGRAMS\BridgeChat Windows\使用说明.lnk" "$INSTDIR\app\使用说明.txt"
+  CreateShortcut "$SMPROGRAMS\BridgeChat Windows\快速开始.lnk" "$INSTDIR\app\快速开始.html"
   CreateShortcut "$DESKTOP\${LINK}" "${PY}" '${ARGS}' "$INSTDIR\app\static\bridgechat.ico"
   ${If} ${Errors}
     MessageBox MB_ICONEXCLAMATION|MB_OK "程序已复制，快捷方式或卸载登记未完成。请确认当前用户有写入权限后重装。" /SD IDOK
@@ -127,6 +128,7 @@ Section "Uninstall"
   Sleep 600
   Delete "$SMPROGRAMS\BridgeChat Windows\${LINK}"
   Delete "$SMPROGRAMS\BridgeChat Windows\使用说明.lnk"
+  Delete "$SMPROGRAMS\BridgeChat Windows\快速开始.lnk"
   RMDir "$SMPROGRAMS\BridgeChat Windows"
   Delete "$DESKTOP\${LINK}"
   !include "remove-files.nsh"

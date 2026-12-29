@@ -86,6 +86,95 @@ else:
 
 
 class CliTests(unittest.TestCase):
+    def test_codex_model_list_is_duplex_paginated_and_uses_no_turn(self):
+        server = r"""
+import sys,json
+def read(method):
+    obj = json.loads(input())
+    assert obj["method"] == method
+    return obj
+def send(request, result):
+    print(json.dumps({"id": request["id"], "result":result}), flush=True)
+assert sys.argv[1:] == ["app-server","--stdio"]
+send(read("initialize"), {})
+read("initialized")
+a = read("model/list")
+assert a["params"]["includeHidden"] is False
+print(json.dumps({"method":"notice","params":{"message":"PRIVATE"}}),flush=True)
+send(a, {"data":[{"model":"sample-1","displayName":"Example","isDefault":True,"hidden":False,
+                   "supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"extra"}],
+                   "defaultReasoningEffort":"high","description":"PRIVATE"},
+                  {"model":"invisible","hidden":True}],
+         "nextCursor":"test-page"})
+b = read("model/list")
+assert b["params"]["cursor"] == "test-page"
+send(b, {"data":[{"model":"sample-2"},{"model":"sample-2"},{"model":"--bad"}],"nextCursor":None})
+assert not sys.stdin.buffer.read()
+"""
+        with patch.object(self.m, "_resolve", return_value=[sys.executable, "-I", "-c", server]):
+            items = self.m.codex_models()
+        self.assertEqual(items, [
+            dict(model="sample-1", name="Example", default=True, efforts=["high","extra"], default_effort="high"),
+            dict(model="sample-2", name="sample-2", default=False, efforts=[], default_effort="")])
+        self.assertFalse(list((self.data / "runs").iterdir()))
+
+    def test_catalog_selection_reaches_exec_and_resume_without_changing_guardrails(self):
+        self.fake("codex")
+        scope = "0" * 32
+        sid = "01853333-d710-70aa-bbbb-111111111111"
+        data = b'[{"model":"test","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]}]'
+        events = (b'{"type":"thread.started","thread_id":"' + sid.encode() + b'"}\n'
+                  b'{"type":"turn.started"}\n'
+                  b'{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n'
+                  b'{"type":"turn.completed"}')
+        options = dict(model="test", effort="medium")
+        with patch.object(c, "_execute", side_effect=[(0,data,b"")] + [(0,events,b"")]*3) as launch:
+            self.assertEqual(self.m.run("codex", self.prompt, self.stop, **options), "ok")
+            self.assertEqual(self.m.run_session("codex", self.prompt, self.stop, scope, **options), ("ok",sid))
+            self.assertEqual(self.m.run_session("codex", self.prompt, self.stop, scope, sid, **options), ("ok",sid))
+        self.assertEqual(launch.call_count, 4)
+        self.assertEqual(launch.call_args_list[0].args[0][-2:], ["app-server","--stdio"])
+        for call in launch.call_args_list[1:]:
+            args = call.args[0]
+            self.assertEqual(args[args.index("--model")+1], "test")
+            self.assertEqual(args[args.index("--effort")+1], "medium")
+            self.assertTrue({"--ignore-user-config","read-only","features.shell_tool=false","--json"} <= set(args))
+            self.assertNotIn("private-question"," ".join(args))
+        self.assertEqual(launch.call_args.args[0][-3:], ["resume",sid,"-"])
+        with patch.object(c, "_execute") as execute:
+            for model, effort in (("no-such","medium"),("test","unknown"),("test","--help"),("","medium")):
+                with self.assertRaises(RuntimeError):
+                    self.m.run("codex", self.prompt, self.stop, model=model, effort=effort)
+            execute.assert_not_called()
+
+    def test_catalog_failure_is_safe_and_does_not_reuse_stale_choices(self):
+        self.fake("codex")
+        with patch.object(c, "_execute", return_value=(0,b'[{"model":"old"}]',b"")):
+            self.m.codex_models()
+        with patch.object(c, "_execute", return_value=(0,b'PRIVATE',b'PRIVATE')) as execute:
+            with self.assertRaisesRegex(RuntimeError, "Codex") as exc:
+                self.m.codex_models()
+            self.assertNotIn("PRIVATE", str(exc.exception))
+            with self.assertRaises(RuntimeError):
+                self.m.run("codex", self.prompt, self.stop, model="old")
+            self.assertTrue(all(a.args[0][-2:] == ["app-server","--stdio"] for a in execute.call_args_list))
+
+    def test_cancel_catalog_cleans_process_and_workspace(self):
+        with patch.object(self.m, "_resolve", return_value=[sys.executable,"-I","-c","import time;time.sleep(30)"]):
+            timer = threading.Timer(0.15, self.stop.set)
+            timer.start()
+            with self.assertRaisesRegex(RuntimeError,"已停止"):
+                self.m.codex_models(self.stop)
+            timer.join()
+        self.assertFalse(list((self.data / "runs").iterdir()))
+
+    def test_codex_memory_flag_uses_current_name_only(self):
+        # The legacy alias produces a diagnostic event before the model's first turn.
+        for session in (None, "", "example-session"):
+            args, _ = c._request("codex", "hello", ROOT, session_id=session)
+            self.assertIn("features.memories=false", args)
+            self.assertNotIn("features.memory_tool=false", args)
+
     def setUp(self):
         temp = ROOT.parent / "tmp"
         temp.mkdir(exist_ok=True)
@@ -117,6 +206,41 @@ class CliTests(unittest.TestCase):
     def write(path, data="fixture"):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
+
+    def test_git_bash_explicit_path_wins_and_is_only_passed_to_native_workbuddy(self):
+        key = "CODEBUDDY_CODE_GIT_BASH_PATH"
+        explicit = self.home / "Portable Git/bin/bash.exe"
+        git = self.home / "Git"
+        for file in (explicit, git/"cmd/git.exe", git/"bin/bash.exe"):
+            self.write(file)
+        env = {key:str(explicit), "PATH":str(git/"cmd"), "SystemRoot":str(self.home/"Windows")}
+        with patch.dict(os.environ,env,clear=True), patch.object(subprocess,"Popen") as popen:
+            self.assertEqual(c._git_bash(),explicit)
+            exe = self.data / "cli" / "codebuddy.exe"
+            self.assertNotIn(key,self.m._env("wbcode",exe))
+            self.m.native = True
+            child = self.m._env("wbcode",exe)
+            self.assertEqual(child[key],str(explicit))
+            self.assertNotIn(str(git/"cmd"),child["PATH"])
+            self.assertNotIn(key,self.m._env("codex",self.data/"codex.exe"))
+            popen.assert_not_called()
+
+    def test_git_bash_search_requires_git_and_bash_with_valid_locations(self):
+        key = "CODEBUDDY_CODE_GIT_BASH_PATH"
+        unrelated = self.home/"Other/bin"
+        self.write(unrelated/"bash.exe")
+        self.write(unrelated/"other.exe")
+        with patch.dict(os.environ,{key:str(unrelated/"other.exe"),"PATH":str(unrelated)},clear=True):
+            self.assertIsNone(c._git_bash())
+            os.environ[key] = "relative/bash.exe"
+            for folder in ("cmd","bin"):
+                git = self.home/("Git "+folder)
+                bash = git/"bin/bash.exe"
+                self.write(git/folder/"git.exe")
+                os.environ["PATH"] = os.pathsep.join([str(unrelated),'"'+str(git/folder)+'"'])
+                self.assertIsNone(c._git_bash())
+                self.write(bash)
+                self.assertEqual(c._git_bash(),bash)
 
     def test_inspect_never_executes_or_reads_host_path(self):
         self.write(self.roaming / "npm/codex.cmd")
@@ -155,6 +279,39 @@ class CliTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "停止"):
                 self.m.run("codex", "test", self.stop)
             p.assert_not_called()
+
+    def test_codex_occupied_resume_reports_safe_next_step_without_resending(self):
+        self.fake("codex")
+        scope, sid = "a"*32, "11111111-1111-4111-8111-111111111111"
+        completed = ('{"type":"thread.started","thread_id":"' + sid + '"}\n'
+                     '{"type":"item.completed","item":{"type":"agent_message","text":"ready"}}\n'
+                     '{"type":"turn.completed"}').encode()
+        with patch.object(c,"_execute",return_value=(0,completed,b"")):
+            self.assertEqual(self.m.run_session("codex",self.prompt,self.stop,scope),("ready",sid))
+        err = f"ERROR thread-store conflict: thread {sid} already has an active writer PRIVATE-DIAGNOSTIC".encode()
+        with patch.object(c,"_execute",return_value=(1,b"",err)) as execute:
+            with self.assertRaisesRegex(RuntimeError,"原对话正被占用.*尚未开始.*重试") as caught:
+                self.m.run_session("codex",self.prompt,self.stop,scope,sid)
+            execute.assert_called_once()
+            self.assertEqual(execute.call_args.args[0][-3:],["resume",sid,"-"])
+        for private in (sid,"PRIVATE-DIAGNOSTIC","thread-store",self.prompt):
+            self.assertNotIn(private,str(caught.exception))
+
+    def test_writer_hint_requires_failed_codex_resume_without_output(self):
+        sid = "11111111-1111-4111-8111-111111111111"
+        err = b"thread-store conflict: thread PRIVATE-DIAGNOSTIC already has an active writer"
+        for actor,session,code,out,diagnostic in (
+            ("codex",None,1,b"",err), ("codex","",1,b"",err), ("wbcode",sid,1,b"",err),
+            ("codex",sid,0,b"",err), ("codex",sid,1,b'{"type":"turn.started"}',err),
+            ("codex",sid,1,b"",b"already has an active writer"), ("codex",sid,1,b"",b"thread-store conflict: other")
+        ):
+            with self.subTest(actor=actor,session=session,code=code,out=out,diagnostic=diagnostic):
+                with patch.object(c,"_execute",return_value=(code,out,diagnostic)) as execute:
+                    with self.assertRaises(RuntimeError) as caught:
+                        self.m._exchange(actor,["synthetic"],self.prompt,self.stop,10,self.data,session)
+                    execute.assert_called_once()
+                self.assertNotIn("尚未开始",str(caught.exception))
+                self.assertNotIn("PRIVATE-DIAGNOSTIC",str(caught.exception))
 
     def test_refuse_partial_results(self):
         records = [

@@ -30,6 +30,8 @@ def synthetic(actor, *, extra=None, symlink=False, missing=False, wrong_machine=
                 z.writestr(name, body)
             if extra is not None:
                 info = zipfile.ZipInfo(extra)
+                # Preserve the malformed member even on Windows where ZipInfo normalises backslashes.
+                info.filename = extra
                 if symlink:
                     info.external_attr = 0o120777 << 16
                 z.writestr(info,b"outside")

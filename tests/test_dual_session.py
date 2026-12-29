@@ -201,7 +201,7 @@ class DualSession(unittest.TestCase):
         collab = state["collaboration"]
         self.assertTrue(collab["mirror"])
         self.assertTrue(collab["keep"])
-        self.assertTrue(collab["auto_open"])
+        self.assertFalse(collab["auto_open"])
         self.assertTrue(collab["transcripts"][0]["complete"],collab["transcripts"][0])
         transcript = self.ws.api("collab",dict(op="transcript",id=job,room_id=rid))
         self.assertTrue(transcript["detail"])
@@ -240,6 +240,7 @@ class DualSession(unittest.TestCase):
         return transcript["text"]
 
     def test_auto_then_explicit_openapi_same_conversation_after_restart(self):
+        opened = self.substitute(self.ws.providers.cli,"open_session",return_value="已请求打开")
         self.toggle("keep",False)
         self.toggle("mirror")
         job = self.send("first")
@@ -248,6 +249,10 @@ class DualSession(unittest.TestCase):
         folder, empty, sid = self.cli_calls[0]
         self.assertFalse(empty)
         self.assertEqual(self.cli_calls[1],(folder,sid,sid))
+        opened.assert_not_called()
+        self.ws.api("collab",dict(op="open",actor=C))
+        opened.assert_called_once()
+        self.assertEqual(opened.call_args.args[2],sid)
         self.restart()
         restored = self.ws.api("collab",dict(op="transcript",id=job))
         self.assertEqual(restored["text"],report)
@@ -258,6 +263,71 @@ class DualSession(unittest.TestCase):
         self.verify(job2,second,W,4)
         self.assertEqual(self.cli_calls[2:],[(folder,sid,sid)]*2)
         self.assertEqual(len(self.posts),4)
+
+    def test_open_only_after_verified_transcript_with_either_lead(self):
+        observations = []
+        def observe(actor,scope,sid):
+            state = self.ws.state(rid)
+            observations.append((actor,sid,len(self.calls),self.calls[-1]["actor"],self.calls[-1]["ack"],
+                                 state["jobs"][-1]["status"],state["collaboration"]["transcripts"][0]["complete"]))
+
+        self.substitute(self.ws.providers.cli,"open_session",side_effect=observe)
+        for lead,other in ((C,W),(W,C)):
+            rid = self.ws.api("room",dict(action="new",name="主持人 "+lead))["room_id"]
+            self.toggle("auto_open",rid=rid)
+            self.toggle("mirror",rid=rid)
+            self.assertTrue(self.ws.state(rid)["collaboration"]["auto_open"])
+            self.send("lead-"+lead,lead=lead,rid=rid)
+            state = self.wait(rid)
+            self.assertEqual(state["jobs"][-1]["status"],"done",state["jobs"][-1])
+            self.assertEqual(observations[-1],(C,self.cli_calls[-1][-1],len(self.calls),other,True,"done",True))
+        self.assertEqual([o[2] for o in observations],[4,8])
+
+    def test_same_room_queue_defers_single_open_and_launch_failure_is_harmless(self):
+        observed = []
+        def fail_launch(actor,scope,sid):
+            observed.append((actor,sid,len(self.calls)))
+            raise OSError("合成的桌面启动失败")
+
+        self.substitute(self.ws.providers.cli,"open_session",side_effect=fail_launch)
+        self.toggle("mirror")
+        self.toggle("auto_open")
+        with self.ws.studio.lock:
+            self.send("queued-first")
+            self.send("queued-second",lead=W)
+        state = self.wait()
+        self.assertEqual([j["status"] for j in state["jobs"]],["done","done"])
+        self.assertEqual(observed,[(C,self.cli_calls[0][-1],8)])
+        self.assertEqual(len(self.calls),8)
+        self.assertTrue(all(t["complete"] for t in state["collaboration"]["transcripts"]))
+
+    def test_regular_discussion_opens_only_after_conclusion_and_never_on_resume(self):
+        opened = []
+        self.substitute(self.ws.providers.cli,"open_session",side_effect=lambda *_:opened.append(len(self.calls)))
+        self.substitute(self.ws.providers,"select",return_value={C:(C,C),W:("openapi",W)})
+        self.toggle("auto_open")
+        for req in ("ordinary","ordinary-next"):
+            self.send(req)
+            state = self.wait()
+            self.assertEqual(state["jobs"][-1]["status"],"done",state["jobs"][-1])
+            self.assertEqual(opened,[3])
+        self.assertEqual(len(self.calls),6)
+
+    def test_failed_queued_continuation_discards_deferred_open(self):
+        opened = self.substitute(self.ws.providers.cli,"open_session")
+        self.substitute(self.ws.providers,"select",return_value={C:(C,C),W:("openapi",W)})
+        partner = self.substitute(self.ws.providers,"call",
+                                  side_effect=["第一轮建议。",RuntimeError("合成的接单失败。"),"第三轮建议。"])
+        self.toggle("auto_open")
+        with self.ws.studio.lock:
+            self.send("before-failure")
+            self.send("fails")
+            self.send("after-failure")
+        state = self.wait()
+        self.assertEqual([j["status"] for j in state["jobs"]],["done","failed","done"])
+        opened.assert_not_called()
+        self.assertEqual(partner.call_count,3)
+        self.assertEqual(len(self.cli_calls),5)
 
     def test_full_prior_turns_and_separate_channel(self):
         rid = self.ws.api("room",dict(action="new",name="独立讨论"))["room_id"]
@@ -288,17 +358,23 @@ class DualSession(unittest.TestCase):
         self.assertFalse(self.ws.state()["collaboration"]["transcripts"][0]["complete"])
 
     def test_wrong_codex_thread_receipt_not_replayed(self):
+        opened = self.substitute(self.ws.providers.cli,"open_session")
+        self.toggle("auto_open")
         self.toggle("mirror")
         self.wrong_id = True
         job = self.send("wrong-thread",lead=W)
         self.verify_no_resend(job,"wrong-thread",W)
+        opened.assert_not_called()
         self.assertNotEqual(self.cli_calls[-1][1],self.cli_calls[-1][2])
 
     def test_incorrect_workbuddy_ack_does_not_become_a_message(self):
+        opened = self.substitute(self.ws.providers.cli,"open_session")
+        self.toggle("auto_open")
         self.toggle("mirror")
         self.bad_ack = True
         job = self.send("wrong-ack")
         self.verify_no_resend(job,"wrong-ack",C)
+        opened.assert_not_called()
 
     def test_offline_preflight_preserves_question_without_starting_other_client(self):
         # A fresh start cannot reuse the short-lived positive probe from configuration.
@@ -333,11 +409,14 @@ class DualSession(unittest.TestCase):
         self.assertEqual(len(self.cli_calls),2)
 
     def test_close_during_final_turn_never_sends_tail(self):
+        opened = self.substitute(self.ws.providers.cli,"open_session")
+        self.toggle("auto_open")
         self.toggle("mirror")
         self.block_conclusion = True
         self.send("stop")
         self.assertTrue(self.in_conclusion.wait(4))
         self.close(self.ws)
+        opened.assert_not_called()
         self.assertEqual(len(self.calls),3)
         self.assertFalse(any(c["ack"] for c in self.calls))
         self.restart()

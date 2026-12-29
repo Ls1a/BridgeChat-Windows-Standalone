@@ -1,6 +1,7 @@
 """Local channels and bounded, user-started model turns. No autonomous re-dispatch."""
 import fulltext
 import partners
+import pairing
 import peer
 import hashlib
 import json
@@ -245,7 +246,7 @@ class Studio:
         lead=p.get("lead","codex")
         rounds=p.get("rounds",1)
         if (mode not in ("direct","note","discuss","relay") or lead not in CLIENTS
-                or type(rounds) is not int or not 1<=rounds<=3 or
+                or type(rounds) is not int or not 1<=rounds<=20 or
                 (mode=="direct" and (type(target) is not str or target not in NAMES or target=="user" or target in PEERS))):
             raise ValueError("请核对助手和讨论设置。")
         ref=p.get("reply_to","")
@@ -289,8 +290,13 @@ class Studio:
             from pathlib import Path
             root=Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
             partners.bind(db,root,jid,origin,rid,value,expert,connectors,any(s[0]=="workbuddy" for s in stages))
-            if mode in ("relay","discuss") and not origin and partners.settings(db,rid)["mirror"]:
-                fulltext.start(db,jid)
+            if mode in ("relay","discuss") and not origin:
+                opt=partners.settings(db,rid)
+                if opt["mirror"]:
+                    fulltext.start(db,jid)
+                elif opt["desktop_pair"]:
+                    db.execute("INSERT INTO desktop_pairs VALUES(?)",(jid,))
+                    db.execute("INSERT INTO pair_jobs VALUES(?,?)",(jid,json.dumps(pairing.selection(db,rid))))
             if db.execute("SELECT count(*) FROM jobs WHERE status IN ('running','queued')").fetchone()[0]>=12:
                 raise ValueError("等待中的任务较多，稍后再发。")
             db.execute("INSERT INTO jobs(id,room_id,message_id,mode,target,lead,rounds,status,detail,actor,step,steps,"
@@ -334,6 +340,7 @@ class Studio:
             self.worker.start()
 
     def work(self):
+        pending={}
         while True:
             with self.lock:
                 if self.closed:
@@ -346,8 +353,10 @@ class Studio:
                     event=threading.Event()
                     self.current=job["id"],event
                     db.execute("UPDATE jobs SET status='running',detail='检查自动接单方式' WHERE id=?",(job["id"],))
+            rid=job["room_id"]
+            deferred=pending.pop(rid,None)
             try:
-                self.run_job(job,event)
+                routing=self.run_job(job,event)
             except Exception as exc:
                 reason=str(exc) if isinstance(exc,RuntimeError) else "任务未完成，请检查连接、权限或可用空间。"
                 if not reason or len(reason)>500 or _UNSAFE.search(reason):
@@ -355,9 +364,32 @@ class Studio:
                 with self.room._db() as db:
                     db.execute("UPDATE jobs SET status='failed',detail=? WHERE id=? AND attempt=? AND status='running'",
                                (reason,job["id"],job["attempt"]))
+            else:
+                if routing and (routing.pending_open or deferred):
+                    try:
+                        self.open_when_idle(rid,routing.pending_open or deferred,pending,event)
+                    except Exception:
+                        # A desktop launch failure must never fail or replay a completed turn.
+                        pass
             finally:
                 with self.lock:
                     self.current=None
+
+    def open_when_idle(self,rid,thread,pending,cancel):
+        # Coalesce same-channel jobs, including continuations of the new session.
+        with self.lock:
+            if self.closed or cancel.is_set() or partners.paused(self.room.root,"codex"):
+                return
+            with self.room._db() as db:
+                opt=partners.settings(db,rid)
+                latest=partners.latest(db,rid,"codex")
+                if (not opt["keep"] or not opt["auto_open"] or not latest or
+                    (latest["scope"],latest["native_id"])!=thread):
+                    return
+                if db.execute("SELECT 1 FROM jobs WHERE room_id=? AND status IN ('queued','running')",(rid,)).fetchone():
+                    pending[rid]=thread
+                    return
+            self.providers.cli.open_session("codex",*thread)
 
     def run_job(self,job,cancel):
         jid=job["id"]
@@ -365,8 +397,13 @@ class Studio:
         with self.room._db() as db:
             prior=db.execute("SELECT * FROM outputs WHERE job=? ORDER BY ordinal",(jid,)).fetchall()
             mirror=bool(fulltext.pending(db,jid))
-        routes=(fulltext.routes(self,job) if mirror else self.providers.select({s[0] for s in sequence[len(prior):]}))
-        routing=partners.Routing(self,job,routes,mirror=mirror)
+            desktop_pair=bool(db.execute("SELECT 1 FROM desktop_pairs WHERE job=?",(jid,)).fetchone())
+            if desktop_pair and not partners.settings(db,job["room_id"])["desktop_pair"]:
+                raise RuntimeError("本任务使用 WorkBuddy 桌面值班。请在「双人设置」重新启用后再重试。")
+        actors={s[0] for s in sequence[len(prior):]}
+        routes=(fulltext.routes(self,job) if mirror else partners.desktop_routes(self,actors) if desktop_pair
+                else self.providers.select(actors))
+        routing=partners.Routing(self,job,routes,mirror=mirror,desktop_pair=desktop_pair)
         for i in range(len(prior),len(sequence)):
             if cancel.is_set():
                 return
@@ -403,8 +440,9 @@ class Studio:
                         fulltext.mark_sending(db,jid)
                     else:
                         db.execute("UPDATE jobs SET status='done',detail='已完成' WHERE id=?",(jid,))
-        if mirror and not cancel.is_set():
-            fulltext.confirm(self,job,prior,routing,cancel)
+        if mirror and (cancel.is_set() or not fulltext.confirm(self,job,prior,routing,cancel)):
+            return
+        return routing
 
     def pause(self,actor):
         with self.lock:

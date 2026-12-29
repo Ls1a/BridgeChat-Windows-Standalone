@@ -68,12 +68,31 @@ def _packaged_gui(family):
     return ""
 
 
+def _workbuddy_path(value, field):
+    """Read a launcher path, never a command line, from the known WorkBuddy keys."""
+    value = value.strip()
+    if field == "DisplayIcon":
+        value = re.sub(r",\s*-?[0-9]+$", "", value).rstrip()
+    if value.startswith('"') and value.endswith('"'):
+        value = value[1:-1]
+    value = os.path.expandvars(value)
+    if not re.fullmatch(r'[A-Za-z]:[\\/][^:"<>|?*\x00-\x1f]+', value):
+        return None
+    path = Path(value)
+    if field == "InstallLocation":
+        path /= "WorkBuddy.exe"
+    if path.is_absolute() and ".." not in path.parts and path.name.casefold() == "workbuddy.exe":
+        return path
+    return None
+
+
 def _workbuddy_candidates():
     import winreg
     base = r"Software\Microsoft\Windows\CurrentVersion"
     entries = [(r"App Paths\WorkBuddy.exe", "")]
     for key in (WB_ID, "{" + WB_ID + "}", "{" + WB_ID + "}_is1", "{" + WB_ID + "}}_is1"):
         entries.append(("Uninstall\\" + key, "InstallLocation"))
+        entries.append(("Uninstall\\" + key, "DisplayIcon"))
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
         for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
             for sub, field in entries:
@@ -82,11 +101,8 @@ def _workbuddy_candidates():
                         value, kind = winreg.QueryValueEx(key, field)
                         if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
                             continue
-                        path = Path(os.path.expandvars(value.strip('"')))
-                        if field:
-                            path = path / "WorkBuddy.exe"
-                        if (re.fullmatch("[A-Za-z]:", path.drive) and path.is_absolute()
-                                and path.name.lower() == "workbuddy.exe" and '"' not in str(path)):
+                        path = _workbuddy_path(value, field)
+                        if path is not None:
                             yield path
                 except (OSError, ValueError):
                     continue

@@ -7,12 +7,14 @@ import time
 import catalog
 import duty
 import fulltext
+import pairing
 from room import CLIENTS, paused, _text
 
-DDL = """
+DDL = pairing.DDL+"""
 CREATE TABLE IF NOT EXISTS options(room TEXT,field TEXT,value INTEGER,PRIMARY KEY(room,field));
 CREATE TABLE IF NOT EXISTS directory(id TEXT PRIMARY KEY,metadata TEXT,source TEXT,allowed INTEGER);
 CREATE TABLE IF NOT EXISTS plans(job TEXT PRIMARY KEY,origin TEXT,expert TEXT,connectors TEXT);
+CREATE TABLE IF NOT EXISTS desktop_pairs(job TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS choices(job TEXT PRIMARY KEY, candidates TEXT);
 CREATE TABLE IF NOT EXISTS native_threads(room TEXT,actor TEXT,segment TEXT,tool TEXT,scope TEXT,
     native_id TEXT,stamp REAL,PRIMARY KEY(room,actor,segment));
@@ -20,7 +22,7 @@ CREATE TABLE IF NOT EXISTS reports(job TEXT,actor TEXT,expert TEXT,connectors TE
     PRIMARY KEY(job,actor));
 CREATE TABLE IF NOT EXISTS cutoffs(room TEXT,actor TEXT,stamp REAL,PRIMARY KEY(room,actor));
 """
-DEFAULTS=dict(keep=True,auto_open=True,native_only=False,match=True,duplex=False,mirror=False,intent=False)
+DEFAULTS=dict(keep=True,auto_open=False,native_only=False,match=True,duplex=False,mirror=False,desktop_pair=False,intent=False)
 GLOBAL=("match","duplex","intent")
 
 
@@ -214,6 +216,7 @@ def action(studio,p):
     with room._db() as db:
         channel(db,rid,True)
         if op=="open":
+            idle(db,rid)
             thread=latest(db,rid,actor)
             if not thread or not thread["native_id"] or paused(room.root,actor):
                 raise ValueError("当前没有可直接打开的会话，或该助手已暂停。")
@@ -227,8 +230,17 @@ def action(studio,p):
             elif field not in GLOBAL:
                 idle(db,rid)
             if field=="mirror" and value:
-                db.executemany("INSERT OR REPLACE INTO options VALUES(?,?,1)",[(rid,"keep"),(rid,"auto_open")])
+                db.execute("INSERT OR REPLACE INTO options VALUES(?,'keep',1)",(rid,))
+                db.execute("INSERT OR REPLACE INTO options VALUES(?,'desktop_pair',0)",(rid,))
                 detail="已开启免值班协作。双人任务使用 Codex 本机会话和已授权的 WorkBuddy 本地助理。"
+            if field in ("desktop_pair","native_only","keep"):
+                opt=settings(db,rid)
+                opt[field]=value
+                if opt["desktop_pair"] and opt["native_only"] and not opt["keep"]:
+                    raise ValueError("仅原生会话与桌面双人接单同时开启时，请保留 Codex 会话。")
+            if field=="desktop_pair" and value:
+                db.executemany("INSERT OR REPLACE INTO options VALUES(?,?,0)",[(rid,"mirror"),(rid,"auto_open")])
+                detail="本频道双人任务将使用 Codex CLI 和 WorkBuddy 桌面值班。"
             if field in ("intent","match") and not value:
                 stop=[r[0] for r in db.execute("SELECT job FROM matched_by_tag JOIN jobs ON jobs.id=job "
                                               "WHERE status IN ('running','queued')")]
@@ -285,10 +297,32 @@ def idle(db,rid):
         raise ValueError("请先停止或等待当前频道的任务完成。")
 
 
+STANDBY_HINT="WorkBuddy 尚未值班。请点「一键开启值班」，或在「双人设置」复制口令。"
+
+
+def desktop_routes(studio,actors):
+    provider=studio.providers
+    if provider.preview:
+        return {actor:("demo","模拟") for actor in actors}
+    if any(paused(studio.room.root,c) for c in actors):
+        raise RuntimeError("接单已暂停，请先在连接管理中恢复。")
+    info=provider.inspect()
+    if not provider.enabled:
+        raise RuntimeError("当前无法使用本机命令行工具。")
+    if "codex" in actors and not info["codex"].get("configured"):
+        raise RuntimeError("请在「双人设置」安装并登录 Codex CLI。")
+    if "workbuddy" in actors and not info["workbuddy"].get("waiting"):
+        raise RuntimeError(STANDBY_HINT)
+    routes={"codex":("codex","Codex CLI"),"workbuddy":("desktop","WorkBuddy 桌面值班")}
+    return {actor:routes[actor] for actor in actors}
+
+
 class Routing:
     """Freeze this turn's selected routes; never silently resubmit through another provider."""
-    def __init__(self,studio,job,routes,*,mirror=False):
+    def __init__(self,studio,job,routes,*,mirror=False,desktop_pair=False):
         self.mirror=mirror
+        self.desktop_pair=desktop_pair
+        self.pending_open=None
         self.too_long=False
         self.room=studio.room
         self.providers=studio.providers
@@ -297,6 +331,8 @@ class Routing:
         self.rid=job["room_id"]
         self.jid=job["id"]
         self.sids={}
+        self.shift=""
+        self.prefs=dict.fromkeys(pairing.FIELDS,"")
         self.live=""
         with self.room._db() as db:
             row=db.execute("SELECT * FROM plans WHERE job=?",(self.jid,)).fetchone()
@@ -306,6 +342,8 @@ class Routing:
             choice=db.execute("SELECT candidates FROM choices WHERE job=?",(self.jid,)).fetchone()
             self.options=json.loads(choice[0]) if choice and job["lead"]=="codex" and job["mode"] in ("relay","discuss") else []
             self.opt=settings(db,self.rid)
+            if desktop_pair:
+                self.prefs=pairing.job_prefs(db,self.jid)
             self.segment="full" if mirror else segment(job,self.origin)
             self.connectors=self.check(db)
             if self.options and routes.get("workbuddy",("",))[0]=="desktop":
@@ -338,10 +376,14 @@ class Routing:
                 continue
             kind=self.routes[actor][0]
             offers=duty.offers(db,actor)
-            if not self.mirror and actor=="codex" and offers and kind=="codex":
+            if self.desktop_pair and actor=="workbuddy":
+                offers=pairing.selected_offers(db,self.prefs,offers)
+            if not self.mirror and not self.desktop_pair and actor=="codex" and offers and kind=="codex":
                 self.routes[actor]=("desktop","Codex 桌面值班")
                 kind="desktop"
             if kind=="desktop":
+                if self.desktop_pair and actor=="workbuddy" and not offers:
+                    raise RuntimeError(STANDBY_HINT)
                 exact=[]
                 if actor=="workbuddy" and self.expert:
                     exact=[o for o in offers if any(c["id"]==self.expert["id"] for c in o["cards"])]
@@ -351,6 +393,8 @@ class Routing:
                 if not target:
                     raise RuntimeError("没有符合条件的桌面值班会话。请在相应对话中确认专家和只读连接器后重新开启值班。")
                 self.sids[actor]=target["sid"]
+                if self.desktop_pair and actor=="workbuddy":
+                    self.shift=target.get("shift","")
                 if exact:
                     self.live=self.expert["name"]
             if self.opt["native_only"] and kind!="demo":
@@ -445,24 +489,30 @@ class Routing:
         if cancel.is_set() or (actor in CLIENTS and paused(self.room.root,actor)):
             raise RuntimeError("接单已暂停。")
         detail=title
+        opts={k:self.prefs[k] for k in ("model","effort") if actor=="codex" and self.prefs[k]}
         if route=="desktop":
             reply=duty.submit(self.room,actor,msg,cancel,self.jid,sid=self.sids[actor],
-                              expert=self.live if actor=="workbuddy" else "",connectors=requested,receipt=info)
+                              expert=self.live if actor=="workbuddy" else "",connectors=requested,receipt=info,
+                              **({"shift":self.shift} if self.shift and actor=="workbuddy" else {}))
             detail+="已交回"
         elif keep:
             fresh=not native_id
-            reply,native_id=self.providers.cli.run_session(route,msg,cancel,scope,native_id)
+            reply,native_id=self.providers.cli.run_session(route,msg,cancel,scope,native_id,**opts)
             detail+=" · "+("已取得会话编号" if fresh else "已续接")
-            if fresh and actor=="codex" and self.opt["auto_open"] and not cancel.is_set():
-                try:
-                    self.providers.cli.open_session(route,scope,native_id)
-                    detail+=" · 已请求打开"
-                except Exception:
-                    detail+=" · 打开失败，可手动重试"
+            if fresh and actor==route=="codex" and self.opt["auto_open"]:
+                # Opening now would let the desktop claim this thread before the next CLI write.
+                self.pending_open=(scope,native_id)
+        elif route=="codex" and opts:
+            reply=self.providers.cli.run(route,msg,cancel,timeout=180,**opts)
         elif requested and route=="openapi":
             reply=self.providers.call(actor,route,msg,cancel,self.jid,connectors=requested)
         else:
             reply=self.providers.call(actor,route,msg,cancel,self.jid)
+        if self.desktop_pair:
+            fields=("model","effort") if actor=="codex" else ("wb_model","wb_effort")
+            for field in fields:
+                if self.prefs[field]:
+                    detail+=" · "+self.prefs[field]
         name=self.expert.get("name","")
         if name and actor=="workbuddy":
             if route=="openapi":

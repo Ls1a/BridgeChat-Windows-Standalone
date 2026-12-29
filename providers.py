@@ -509,6 +509,7 @@ class Providers:
                         if not present and item["waiting"]:
                             item.update(available=True,detail="Codex 桌面值班已就绪。")
                     if tool in self.install_log:
+                        item["install_note"]=self.install_log[tool]
                         item["detail"]=self.install_log[tool]+" "+item["detail"]
                     if actor in ("codex","workbuddy") and paused(self.root,actor):
                         item.update(available=False,detail="已暂停，请在连接管理中重新启用。")

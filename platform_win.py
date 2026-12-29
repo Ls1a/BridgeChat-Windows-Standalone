@@ -7,6 +7,8 @@ import re
 import subprocess
 
 EXECUTABLES = {"workbuddy": {"workbuddy.exe"}, "codex": {"codex.exe", "chatgpt.exe"}}
+# The launcher exits after opening the versioned desktop process. Never launch it directly.
+WORKBUDDY_PROCESSES = EXECUTABLES["workbuddy"] | {"workbuddy-app.exe"}
 
 
 def processes(names):
@@ -44,10 +46,12 @@ def processes(names):
 
 
 def active_apps():
-    return processes(set().union(*EXECUTABLES.values()))
+    return processes(WORKBUDDY_PROCESSES | EXECUTABLES["codex"])
 
 
 def is_running(client, launch, active):
+    if client == "workbuddy":
+        return bool(active & WORKBUDDY_PROCESSES)
     if launch.startswith("shell:AppsFolder\\"):
         return bool(active & EXECUTABLES[client])
     return Path(launch).name.casefold() in active if launch else bool(active & EXECUTABLES[client])

@@ -1,11 +1,14 @@
 """Exercise install/upgrade/reinstall/undo on extracted releases, never launch native code."""
-import hashlib, json, os, subprocess, sys, tempfile
+import hashlib, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from unittest.mock import patch
 base=Path(__file__).resolve().parents[2]/"tmp"
 base.mkdir(exist_ok=True)
 def verified(exe,folder):
-    subprocess.run(["7zz","x","-o"+str(folder),"-y",str(exe)],check=True,stdout=subprocess.DEVNULL)
+    extractor=shutil.which("7zz") or shutil.which("7z")
+    if not extractor:
+        raise RuntimeError("Install 7-Zip with NSIS support (7zz or 7z).")
+    subprocess.run([extractor,"x","-o"+str(folder),"-y",str(exe)],check=True,stdout=subprocess.DEVNULL)
     bundle=folder/"$PLUGINSDIR/bundle"
     for name,digest in json.loads((bundle/"BridgeChatWin.manifest.json").read_bytes()).items():
         assert hashlib.sha256((bundle/name).read_bytes()).hexdigest()==digest
@@ -46,6 +49,8 @@ for person,path in mgr.paths.items():
         import setup,desk,connections
         count=setup.deploy(new,destination)
         assert count>0 and setup.deploy(new,destination)==0
+        if (new/"app/快速开始.html").is_file():
+            assert (destination/"app/快速开始.html").read_bytes()==(new/"app/快速开始.html").read_bytes()
         mgr=connections.Manager(home,home/"Local",home/"Roaming",data,destination,native=False)
         w=desk.Workspace(data,mgr,apps=lambda:set(),launch=lambda *args:None)
         w.refresh(True)

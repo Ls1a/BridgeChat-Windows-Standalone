@@ -8,6 +8,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import ctypes
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -71,6 +72,20 @@ def _file(path):
         return False
 
 
+def _git_bash():
+    """Use an existing Git for Windows installation without inheriting the host PATH."""
+    explicit = Path(os.environ.get("CODEBUDDY_CODE_GIT_BASH_PATH", ""))
+    if explicit.name.lower() == "bash.exe" and _file(explicit):
+        return explicit
+    for entry in os.get_exec_path():
+        folder = Path(entry.strip('"'))
+        if folder.name.lower() not in ("cmd", "bin") or not _file(folder / "git.exe"):
+            continue
+        candidate = folder.parent / "bin" / "bash.exe"
+        if _file(candidate):
+            return candidate
+
+
 class CliAgents:
     def __init__(self, home: Path, local: Path, roaming: Path, data_dir: Path, *, native: bool = True):
         self.home, self.local, self.roaming, self.root = map(Path, (home, local, roaming, data_dir))
@@ -79,6 +94,7 @@ class CliAgents:
         self._session_lock = threading.Lock()
         self._busy = set()
         self._consoles = {}
+        self._catalog = None
 
     def _paths(self, actor):
         name = _CLIENTS[actor][1]
@@ -178,6 +194,8 @@ class CliAgents:
         env.update(HOME=str(self.home), USERPROFILE=str(self.home), APPDATA=str(self.roaming),
                    LOCALAPPDATA=str(self.local), BRIDGECHAT_SUBTURN="1", NO_COLOR="1")
         if actor == "wbcode":
+            if self.native and (bash := _git_bash()):
+                env["CODEBUDDY_CODE_GIT_BASH_PATH"] = str(bash)
             env["CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
             env["CODEBUDDY_AGENT_HOME_ENABLED"] = "0"
         return env
@@ -212,6 +230,44 @@ class CliAgents:
             pass
         return None
 
+    def codex_models(self, cancel=None):
+        """Ask this installation's app-server. Never open a thread or request a turn."""
+        cancel = cancel if cancel is not None else threading.Event()
+        self._catalog = None
+        cmd = self._command("codex")
+        try:
+            env = self._env("codex", cmd[0])
+            temp = self.root / "runs"
+            temp.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="models-", dir=temp) as folder:
+                code, out, _ = _execute(cmd + ["app-server", "--stdio"], folder, env, b"", cancel, 12,
+                                        exchange=_model_list)
+            if code or not out:
+                raise ValueError()
+            models = _parse_models(json.loads(out))
+            if not models:
+                raise ValueError()
+            self._catalog = (time.monotonic() + 300, tuple(cmd),
+                             {m["model"]: frozenset(m["efforts"]) for m in models})
+            return models
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError):
+            raise RuntimeError("无法读取 Codex 可选模型，请确认工具已安装、账号已登录后刷新。") from None
+
+    def _check_model(self, actor, cmd, model, effort, cancel):
+        if not isinstance(model, str) or not isinstance(effort, str):
+            raise RuntimeError("模型或思考程度格式无效。")
+        if not model and not effort:
+            return
+        if actor != "codex" or not model:
+            raise RuntimeError("请先选择 Codex 模型。")
+        catalog = self._catalog
+        if not catalog or time.monotonic() >= catalog[0] or tuple(cmd) != catalog[1]:
+            self.codex_models(cancel)
+            catalog = self._catalog
+        if (not catalog or tuple(cmd) != catalog[1] or model not in catalog[2]
+                or (effort and effort not in catalog[2][model])):
+            raise RuntimeError("该 Codex 模型或思考程度当前不可用，请刷新列表重新选择。")
+
     def login(self, actor):
         """Only called by an explicit login button. Never collect login responses."""
         cmd = self._command(actor)
@@ -228,7 +284,7 @@ class CliAgents:
             raise RuntimeError("无法打开登录窗口，请通过官方命令行工具自行登录。") from None
         return "已打开登录窗口。请本人确认账号与授权，登录完成后关闭窗口，再回来发消息。"
 
-    def run(self, actor, prompt: str, cancel: threading.Event, timeout: float = 180) -> str:
+    def run(self, actor, prompt: str, cancel: threading.Event, timeout: float = 180, *, model="", effort="") -> str:
         """Original single-turn path remains disposable, including when called by previews."""
         _validate_prompt(prompt, cancel)
         cmd = self._command(actor)
@@ -236,15 +292,22 @@ class CliAgents:
             temp = self.root / "runs"
             temp.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="turn-", dir=temp) as directory:
-                return self._exchange(actor, cmd, prompt, cancel, timeout, Path(directory), None)[0]
+                return self._exchange(actor, cmd, prompt, cancel, timeout, Path(directory), None,
+                                      model=model, effort=effort)[0]
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             raise RuntimeError("无法安全启动或清理命令行助手，请确认已安装最新版且本地目录可写。") from None
 
-    def _exchange(self, actor, cmd, prompt, cancel, timeout, directory, session_id):
+    def _exchange(self, actor, cmd, prompt, cancel, timeout, directory, session_id, *, model="", effort=""):
+        self._check_model(actor, cmd, model, effort, cancel)
         env = self._env(actor, cmd[0])
-        args, payload = _request(actor, prompt, directory, session_id=session_id)
+        args, payload = _request(actor, prompt, directory, session_id=session_id, model=model, effort=effort)
         code, out, err = _execute(cmd + args, directory, env, payload, cancel, timeout)
         if code:
+            # Never imply a safe retry if a Codex resume emitted any protocol output.
+            if (actor == "codex" and session_id and not out and
+                    re.search(rb"\bthread-store conflict:[^\r\n]{0,1024}\balready has an active writer\b", err, re.I)):
+                raise RuntimeError("Codex 原对话正被占用，这一步尚未开始。请等当前操作结束，关闭占用该对话的窗口，"
+                                   "再到「任务记录」点「重试」。未自动切换会话或重发。")
             if session_id and re.search(rb"(session|thread|conversation).{0,40}(not found|does not exist|missing)"
                                         rb"|no (saved )?(session|conversation|thread)", (err + out)[:32768], re.I):
                 raise RuntimeError("原对话未找到，请确认账号与本机历史，或选择新建对话。未自动改用其他会话。")
@@ -310,12 +373,13 @@ class CliAgents:
             with self._session_lock:
                 self._busy.discard(key)
 
-    def run_session(self, actor, prompt, cancel, scope, session_id="", timeout=180):
+    def run_session(self, actor, prompt, cancel, scope, session_id="", timeout=180, *, model="", effort=""):
         """An empty ID creates a thread. A failed resume is never retried as a new request."""
         _validate_prompt(prompt, cancel, persistent_actor=actor)
         with self._session(actor, scope, session_id) as (directory, db):
             cmd = self._command(actor)
-            result, returned = self._exchange(actor, cmd, prompt, cancel, timeout, directory, session_id)
+            result, returned = self._exchange(actor, cmd, prompt, cancel, timeout, directory, session_id,
+                                              model=model, effort=effort)
             if cancel.is_set():
                 raise RuntimeError("已停止。")
             if not session_id:
@@ -324,7 +388,7 @@ class CliAgents:
             return result, returned
 
     def open_session(self, actor, scope, session_id):
-        """Called only by the user's explicit 'open conversation' action."""
+        """Open manually, or by opt-in for Codex after queued writes finish."""
         if not session_id:
             raise RuntimeError("尚未建立可打开的对话。")
         with self._session(actor, scope, session_id) as (directory, _):
@@ -433,7 +497,78 @@ class _WindowsJob:
             self.handle = None
 
 
-def _execute(command, directory, env, payload, cancel, timeout):
+def _model_list(stdin, stdout):
+    """Bounded JSONL exchange. Keep stdin open until the server replies to the last page."""
+    def send(method, params=None, request=None):
+        obj = dict(method=method)
+        if request is not None:
+            obj.update(id=request, params=params)
+        stdin.write(json.dumps(obj).encode("ascii") + b"\n")
+        stdin.flush()
+
+    remaining = 4_194_304
+    def response(request):
+        nonlocal remaining
+        while remaining > 0:
+            line = stdout.readline(remaining + 1)
+            remaining -= len(line)
+            if not line or remaining < 0:
+                break
+            obj = json.loads(line)
+            if not isinstance(obj, dict) or "method" in obj or obj.get("id") != request:
+                continue
+            if "error" in obj or not isinstance(obj.get("result"), dict):
+                break
+            return obj["result"]
+        raise ValueError()
+
+    from edition import VERSION
+    send("initialize", {"clientInfo": {"name": "bridgechat_win", "title": "BridgeChat", "version": VERSION},
+                        "capabilities": {"experimentalApi": False}}, 1)
+    response(1)
+    send("initialized")
+    models, params = [], {"includeHidden": False, "limit": 100}
+    for request in range(2, 22):
+        send("model/list", params, request)
+        result = response(request)
+        if not isinstance(result.get("data"), list):
+            raise ValueError()
+        models.extend(result["data"])
+        cursor = result.get("nextCursor")
+        if not cursor:
+            return json.dumps(models, ensure_ascii=False).encode("utf-8")
+        if not isinstance(cursor, str) or len(cursor) > 4096 or cursor == params.get("cursor"):
+            raise ValueError()
+        params["cursor"] = cursor
+    raise ValueError()
+
+
+def _parse_models(rows):
+    if not isinstance(rows, list):
+        raise ValueError()
+    models = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("hidden", False) is not False:
+            continue
+        model = row.get("model")
+        if (not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][\w.:/-]{0,127}", model, re.ASCII)
+                or model in models or _unsafe(model)):
+            continue
+        name = row.get("displayName")
+        if not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 120 or _unsafe(name):
+            name = model
+        efforts = []
+        for entry in row.get("supportedReasoningEfforts") or []:
+            value = entry.get("reasoningEffort") if isinstance(entry, dict) else None
+            if isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,40}", value) and value not in efforts:
+                efforts.append(value)
+        default = row.get("defaultReasoningEffort")
+        models[model] = dict(model=model, name=name.strip(), default=row.get("isDefault") is True,
+                             efforts=efforts, default_effort=default if default in efforts else "")
+    return list(models.values())
+
+
+def _execute(command, directory, env, payload, cancel, timeout, *, exchange=None):
     """Bound both pipes while still allowing cancellation during a blocked write."""
     if timeout <= 0:
         raise RuntimeError("本轮已超时。")
@@ -464,6 +599,13 @@ def _execute(command, directory, env, payload, cancel, timeout):
             except OSError:
                 pass
 
+    def dialog(outpipe, inpipe):
+        try:
+            with io.BufferedReader(outpipe) as source, io.BufferedWriter(inpipe) as sink:
+                stdout.extend(exchange(sink, source))
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            pass
+
     if cancel.is_set():
         raise RuntimeError("已停止。")
     threads = []
@@ -476,7 +618,12 @@ def _execute(command, directory, env, payload, cancel, timeout):
                                 bufsize=0, start_new_session=job is None, close_fds=True)
         if job:
             job.assign(proc)
-        for f, args in ((reader, (proc.stdout, stdout)), (reader, (proc.stderr, stderr)), (writer, (proc.stdin,))):
+        tasks = [(reader, (proc.stderr, stderr))]
+        if exchange:
+            tasks.append((dialog, (proc.stdout, proc.stdin)))
+        else:
+            tasks.extend([(reader, (proc.stdout, stdout)), (writer, (proc.stdin,))])
+        for f, args in tasks:
             t = threading.Thread(target=f, args=args, daemon=True)
             t.start()
             threads.append(t)
@@ -515,15 +662,19 @@ def _wb_safety():
             "--settings", '{"disableAllHooks":true}']
 
 
-def _request(actor, prompt, directory, *, session_id=None):
+def _request(actor, prompt, directory, *, session_id=None, model="", effort=""):
     prompt = ("仅依据下文进行一次文字回复。禁止调用工具、读取文件、运行命令或发起其他任务。\n" + prompt)
     payload = prompt.encode("utf-8")
     if actor == "codex":
         # --ignore-user-config skips ordinary MCP servers and local overrides.
         args = ["exec", "--ignore-user-config", "--sandbox", "read-only",
                 "--skip-git-repo-check", "--json"]
+        if model:
+            args.extend(["--model", model])
+        if effort:
+            args.extend(["--effort", effort])
         for feature in ("shell_tool", "unified_exec", "apps", "multi_agent", "multi_agent_v2",
-                        "hooks", "plugin_hooks", "shell_snapshot", "memories", "memory_tool",
+                        "hooks", "plugin_hooks", "shell_snapshot", "memories",
                         "plugins", "remote_plugin", "code_mode", "js_repl", "view_image",
                         "image_generation", "remote_control", "agent_message_board"):
             args.extend(["-c", f"features.{feature}=false"])

@@ -27,9 +27,13 @@ def main(exe, runtime):
     base.mkdir(exist_ok=True)
     assert sys.flags.optimize == 0 and machine(exe) == 0x14c
     assert build.sha(runtime) == build.SHA256
+    assert build.sha(build.WEBVIEW) == build.WEBVIEW_SHA
     with tempfile.TemporaryDirectory(prefix="安装解包-", dir=base) as raw:
         tmp = Path(raw)
-        subprocess.run(["7zz", "x", "-y", "-o" + str(tmp), str(exe)],
+        extractor = shutil.which("7zz") or shutil.which("7z")
+        if not extractor:
+            raise RuntimeError("Install 7-Zip with NSIS support (7zz or 7z).")
+        subprocess.run([extractor, "x", "-y", "-o" + str(tmp), str(exe)],
                        check=True, stdout=subprocess.DEVNULL)
         bundle = tmp / "$PLUGINSDIR/bundle"
         manifest = json.loads((bundle / build.MANIFEST).read_bytes())
@@ -41,13 +45,19 @@ def main(exe, runtime):
             path = bundle / name
             assert not path.is_symlink() and build.sha(path) == signature
             if path.suffix in (".dll", ".pyd", ".exe"):
-                assert machine(path) == 0x8664, name
+                # Managed interop assemblies have I386 headers.
+                assert machine(path) == (0x14c if name in {"app/" + n for n in (*build.MANAGED,"NativeUI.dll")} else 0x8664), name
         with zipfile.ZipFile(runtime) as archive:
             allow = {"runtime/" + n for n in archive.namelist()}
             for n in archive.namelist():
                 assert (bundle / "runtime" / n).read_bytes() == archive.read(n)
-        allow |= {"app/" + n for n in [*build.PAYLOAD, "NSIS-LICENSE.txt"]}
+        with zipfile.ZipFile(build.WEBVIEW) as sdk:
+            for name, member in build.WEBVIEW_FILES.items():
+                assert (bundle / "app" / name).read_bytes() == sdk.read(member), name
+        allow |= {"app/" + n for n in [*build.PAYLOAD, *build.WEBVIEW_FILES, "BridgeChat.exe", "BuddyLink.exe", "NativeUI.dll", "NSIS-LICENSE.txt"]}
         assert set(manifest) == allow
+        assert "app/快速开始.html" in manifest
+        assert (bundle / "app/version.txt").read_text(encoding="utf-8-sig").strip() == build.VERSION
         for name in build.PAYLOAD:
             src = PROJECT / name
             dest = bundle / "app" / name

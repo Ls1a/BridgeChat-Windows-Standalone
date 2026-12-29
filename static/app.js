@@ -251,6 +251,7 @@ for(const e of ["keydown","pointerdown","wheel","input","touchstart","pointermov
 document.addEventListener("compositionstart",()=>composingText=true);
 document.addEventListener("compositionend",()=>composingText=false);
 let messageVersion="", roomVersion="", agentVersion="", liveJob=null, toastTimer, requestSig="", requestId="";
+let firstView=true;
 let modalKey="", modalId="", modalVersion="", autoScroll=true;
 const room = ()=>state?.rooms.find(r=>r.id===roomId);
 const mainActor = a => state?.agents[a]||{};
@@ -288,6 +289,11 @@ async function refresh(force=false) {
     $text("connLabel",state.preview?"KINETIC · 模拟预览":"KINETIC · 本机在线");
     $("connDot").className="status-dot dot-live";
     draw();
+    if(firstView){
+      firstView=false;
+      if(!state.preview&&roomId==="local"&&state.rooms.length===1&&!state.messages.length&&!state.jobs.length&&
+        state.collaboration&&!state.collaboration.mirror&&!panel.open&&!input.value)quickSetup();
+    }
   } catch(e) {
     if(turn!==seq || ended) return;
     online=false;
@@ -486,7 +492,7 @@ function jobButtons(j) {
   const id=j.id;
   if(active(j)) return [btn("停止",()=>act("stop",{id}),"msg-act-btn bc-danger")];
   if(j.status==="failed" || j.status==="cancelled") return [
-    btn("检查设置",()=>agentSettings((j.mode!=="direct" && primary.find(a=>!mainActor(a).available))||j.actor||j.target||j.lead||"codex"),"msg-act-btn"),
+    btn("检查设置",()=>state.collaboration?.desktop_pair&&["discuss","relay"].includes(j.mode)?quickSetup():agentSettings((j.mode!=="direct" && primary.find(a=>!mainActor(a).available))||j.actor||j.target||j.lead||"codex"),"msg-act-btn"),
     btn("重试",()=>act("retry",{id},()=>{autoScroll=true;closeModal();}),"msg-act-btn pinned")
   ];
   return [];
@@ -515,19 +521,20 @@ function orderedJobs() {
 }
 function welcome() {
   const demo=state.preview;
-  const ready=primary.every(a=>mainActor(a).available);
+  const ready=state.collaboration?.desktop_pair?canDiscuss():primary.every(a=>mainActor(a).available);
   const n=div("studio-intro");
   n.append(add(div("intro-duo"),avatar("codex","msg-avatar codex"),span("intro-cross","×"),avatar("workbuddy","msg-avatar antigravity")),
     el("h2","","Codex × WorkBuddy"),
-    para(demo?"输入问题，预览两位助手轮流回应、汇总结果的过程。":ready?"直接发送问题，两位助手轮流讨论后，在这里汇总答复。":"先在这台电脑上连接两位助手，再直接发消息开始讨论。"),
-    line(btn(demo||ready?"双人讨论":"设置自动接单",demo||ready?()=>pick("discuss"):settings,"model-capsule-trigger"),
+    para(demo?"输入问题，预览两位助手轮流回应、汇总结果的过程。":state.collaboration?.desktop_pair&&!onDuty()?"点「一键开启值班」，等 WorkBuddy 接单后发出问题。":ready?"直接发送问题，两位助手轮流讨论后，在这里汇总答复。":"先在这台电脑上连接两位助手，再直接发消息开始讨论。"),
+    line(btn(!demo&&!state.collaboration?.mirror&&(!state.collaboration?.desktop_pair||!ready)?"双人设置":"双人讨论",
+      !demo&&!state.collaboration?.mirror&&(!state.collaboration?.desktop_pair||!ready)?quickSetup:()=>pick("discuss"),"model-capsule-trigger"),
       btn("专家中心",experts,"keycap-pill"),btn("使用说明",guide,"keycap-pill")));
   return n;
 }
 function drawMessages() {
   if(!state) return;
   const term=$("inRoomSearchInput").value.trim().toLowerCase(), sender=$("inRoomSearchSender").value;
-  const key=JSON.stringify([state.messages,state.jobs,state.collaboration?.transcripts,sender,term,state.preview,primary.map(a=>mainActor(a).available)]);
+  const key=JSON.stringify([state.messages,state.jobs,state.collaboration?.transcripts,state.collaboration?.desktop_pair,state.collaboration?.mirror,mainActor("workbuddy").waiting,sender,term,state.preview,primary.map(a=>mainActor(a).available)]);
   if(messageVersion===key && !autoScroll) return;
   messageVersion=key;
   const bottom=nearEnd()||autoScroll, top=stream.scrollTop;
@@ -598,6 +605,7 @@ on("btnStopTask",()=>{if(liveJob) act("stop",{id:liveJob.id});});
 function modelText(a,paired=false) {
   const ag=mainActor(a);
   if(state.preview) return "预览示例";
+  if(paired&&state.collaboration?.desktop_pair) return pairModelText(a);
   if(a==="codex"&&paired&&state.collaboration?.mirror) return ag.model||"Codex CLI";
   if(a==="workbuddy"&&paired&&state.collaboration?.mirror) return "双人 · 本地助理";
   if(a==="workbuddy") return routeNames[ag.route] || "自动选择";
@@ -618,14 +626,15 @@ function memberRow(a,handler) {
   return b;
 }
 function drawAgents() {
-  const k=JSON.stringify([state.agents,state.preview,state.collaboration?.mirror,liveJob?.actor,lead,state.note,state.jobs,state.messages.filter(m=>m.conclusion),state.clients,state.selftest]);
+  const k=JSON.stringify([state.agents,state.preview,state.collaboration?.mirror,state.collaboration?.desktop_pair,state.pair_options?.selection,liveJob?.actor,lead,state.note,state.jobs,state.messages.filter(m=>m.conclusion),state.clients,state.selftest]);
   if(k===agentVersion) return;
   agentVersion=k;
   $("agentDialGrid").replaceChildren();
   for(const a of primary) {
     const busy=liveJob?.actor===a;
-    const card=btn("",()=>agentSettings(a),"agent-dial-card dial-"+(a==="codex"?"cdx":"agy"),"设置 "+name(a)+" 自动接单");
-    card.append(add(div("dial-top"),avatar(a,"dial-avatar"),span("dial-led"+(busy?" fast":""),busy?"处理中":badge(a))),
+    const paired=state.collaboration?.desktop_pair;
+    const card=btn("",()=>paired?pairModels():agentSettings(a),"agent-dial-card dial-"+(a==="codex"?"cdx":"agy"),"设置 "+name(a)+(paired?" 模型与思考":" 自动接单"));
+    card.append(add(div("dial-top"),avatar(a,"dial-avatar"),span("dial-led"+(busy?" fast":""),busy?"处理中":a==="workbuddy"&&state.collaboration?.desktop_pair?(onDuty()?"正在值班":"未值班"):badge(a))),
       div("dial-badge",name(a)),div("dial-role",a===lead?"主讲与汇总":"讨论与复核"),div("dial-model",modelText(a,true)),
       add(div("dial-foot"),span("",a===lead?"先发言":"后发言"),span("","设置 ›")));
     $("agentDialGrid").append(card);
@@ -670,9 +679,10 @@ function drawScope(){
   const col=state?.collaboration;
   $("collabLinks").hidden=!col;
   $("mirrorQuick").hidden=!col||!("mirror" in col);
-  const quickLabel=col?.mirror?"免值班协作已开启 · 查看设置":"启用免值班协作";
+  $("pairModelsQuick").hidden=!col?.desktop_pair;
+  const quickLabel=col?.desktop_pair?(onDuty()?"双人设置 · 正在值班":dutyPending()?"双人设置 · 等待接单":"双人设置 · 未值班"):col?.mirror?"双人设置 · 全文已开启":"双人设置";
   if($("mirrorQuick").textContent!==quickLabel)$text("mirrorQuick",quickLabel);
-  $("mirrorQuick").classList.toggle("active",!!col?.mirror);
+  $("mirrorQuick").classList.toggle("active",!!(col?.mirror||col?.desktop_pair));
   const s=selections.get(roomId);
   $("pickedScope").hidden=!s||!state;
   if(!s||!state) return;
@@ -806,7 +816,7 @@ function confirmMirror(){
   modal("启用免值班协作？","双端留全文 · "+room().name,"mirror");
   const slot=div("");slot.id="mirrorLogin";
   body.append(
-    para("本频道将记住选择，自动开启会话保留与首次打开 Codex。双人讨论和接力固定使用 Codex 持久会话与 WorkBuddy 本地助理，不会改走桌面值班或 WorkBuddy Code。"),
+    para("本频道会开启会话保留，关闭桌面值班双人接单。自动打开 Codex 的设置保持不变。双人讨论和接力固定使用 Codex 持久会话与 WorkBuddy 本地助理，不会改走桌面值班或 WorkBuddy Code。"),
     block(el("strong","","首次接入"),
       para("请由本人登录 Codex CLI，在 WorkBuddy 选择「自动选择」或「本地助理」并完成首次授权。完成后下次打开会自动接入。"),
       line(btn("Codex 登录设置",()=>agentSettings("codex")),btn("WorkBuddy 接单设置",()=>agentSettings("workbuddy"))),slot),
@@ -817,7 +827,214 @@ function confirmMirror(){
   if(state.preview)body.prepend(para("仅模拟本频道操作，不使用真实账号，也不会产生调用费用。"));
   drawMirrorLogin();
 }
-on("mirrorQuick",confirmMirror);
+const standbyText="请用 bridgechat_win 的 bridgechat_standby 开始值班，不指定专家、团队或连接器。收到任务后只做文字回复，用 bridgechat_deliver 交回结果，再继续等待。收到 end 或我叫停时结束。";
+const guideButton=()=>btn("详细教程 ↗",()=>act("guide"),"text-link-btn");
+const onDuty=()=>!!(state?.preview||mainActor("workbuddy").waiting&&!state.clients.workbuddy?.paused);
+const canDiscuss=()=>state.preview||onDuty()&&mainActor("codex").configured&&!state.clients.codex?.paused;
+let pairAction="",pairDraft,modelsBack,listedCodex=false;
+const pairBusy=()=>!!(pairAction||state?.pair_options?.busy);
+const dutyPending=()=>pairAction==="start"||state?.pair_options?.shift?.state==="pending";
+function effortText(value){
+  const labels={none:"关闭",minimal:"极低",low:"低",medium:"中",high:"高",xhigh:"极高",max:"最大",ultra:"超高",persistent:"持续思考"};
+  return Object.hasOwn(labels,value)?labels[value]+" ("+value+")":value;
+}
+function pairModelText(actor){
+  const s=state?.pair_options?.selection||{},wb=actor==="workbuddy";
+  const model=wb?s.wb_model:s.model, effort=wb?s.wb_effort:s.effort;
+  return (model||(wb?"跟随 WorkBuddy":"Codex 默认"))+(effort?" · "+effortText(effort):"");
+}
+async function pairRequest(action,extra={}){
+  if(!state?.collaboration?.desktop_pair||!state.pair_options||state.preview||pairBusy())return;
+  if(action==="start"&&(onDuty()||dutyPending()))return;
+  const rid=roomId;
+  pairAction=action;
+  draw();
+  let result,error;
+  try{
+    result=await api("pair",{action,...extra},60000);
+    if(action==="codex")listedCodex=true;
+  }catch(e){error=e.message;}
+  finally{
+    await refresh(true);
+    pairAction="";
+    if(state)draw();
+  }
+  if(rid!==roomId)return;
+  if(error||result?.detail)toast(error||result.detail);
+  return result;
+}
+function pairModels(back=closeModal){
+  if(!state?.collaboration?.desktop_pair)return quickSetup();
+  const s=state.pair_options?.selection||{};
+  pairDraft={model:s.model||"",effort:s.effort||"",wb_model:s.wb_model||"",wb_effort:s.wb_model?s.wb_effort||"":""};
+  modelsBack=back;
+  modal("模型与思考","本频道双人任务 · "+room().name,"pairModels",roomId);
+  drawPairModels();
+  if(!listedCodex&&!pairBusy())pairRequest("codex");
+}
+function drawPairModels(){
+  if(modalId!==roomId||!state.collaboration?.desktop_pair)return closeModal();
+  const info=state.pair_options||{},s=pairDraft;
+  const version=JSON.stringify([s,info,pairAction,state.preview]);
+  if(version===modalVersion)return;
+  modalVersion=version;
+  const top=body.scrollTop;
+  const disabled=pairBusy()||dutyPending()||!state.pair_options||state.preview;
+  const codex=info.codex||[],preferred=codex.find(m=>m.default);
+  const chosen=s.model?codex.find(m=>m.model===s.model):preferred;
+  const choose=(title,key,initial,list,onChange)=>{
+    const items=new Map([["",initial],...list]);
+    if(s[key]&&!items.has(s[key]))items.set(s[key],s[key]+"（已保存）");
+    const control=dropdown(title,Object.fromEntries(items),s[key],value=>{
+      s[key]=value;
+      if(onChange)onChange(value);
+      drawPairModels();
+    });
+    control.disabled=disabled||items.size===1;
+    return label(title,control);
+  };
+  const efforts=(values=[])=>(values||[]).map(e=>[e,effortText(e)]);
+  const refreshList=(actor,title)=>{
+    const b=btn(pairAction===actor?"正在读取…":title,()=>pairRequest(actor),"text-link-btn");
+    b.disabled=disabled||dutyPending();
+    return b;
+  };
+  const wbEfforts=s.wb_model?info.wb_efforts?.[s.wb_model]:[];
+  const wbModels=[...new Set([...(info.wb||[]),info.wb_current].filter(Boolean))];
+  const codexSettings=block(line(el("strong","","Codex"),refreshList("codex","刷新 Codex 模型")),
+    add(div("model-fields"),
+      choose("Codex 模型","model",preferred?"默认 · "+(preferred.name||preferred.model):"使用默认模型",
+        codex.map(m=>[m.model,m.name||m.model]),()=>{s.effort="";}),
+      choose("Codex 思考强度","effort",chosen?.default_effort?"默认 · "+effortText(chosen.default_effort):"使用默认强度",efforts(chosen?.efforts))));
+  const wbSettings=block(line(el("strong","","WorkBuddy 桌面版"),refreshList("workbuddy","刷新 WorkBuddy 模型")),
+    para("刷新列表或选择模型时会短暂打开 WorkBuddy 窗口，不发送消息。"),
+    add(div("model-fields"),
+      choose("WorkBuddy 模型","wb_model",info.wb_current?"跟随客户端 · "+info.wb_current:"跟随客户端",
+        wbModels.map(m=>[m,info.wb_free?.includes(m)?m+" · 限时免费":m]),value=>{
+          s.wb_effort="";
+          if(value)pairRequest("efforts",{wb_model:value});
+        }),
+      choose("WorkBuddy 思考强度","wb_effort",!s.wb_model?"先选择具体模型":pairAction==="efforts"?"正在读取…":"跟随客户端",efforts(wbEfforts))),
+    !disabled&&!info.wb?.length&&para("点「刷新 WorkBuddy 模型」读取桌面端可选项。"),
+    s.wb_model&&!disabled&&!wbEfforts?.length&&line(para("暂未读到可选强度。"),
+      btn("重读强度",()=>pairRequest("efforts",{wb_model:s.wb_model}),"text-link-btn")));
+  const save=btn(pairAction==="save"?"正在保存…":"保存设置",async()=>{
+    const back=modelsBack;
+    const result=await pairRequest("save",{room_id:roomId,...s});
+    if(result&&modalKey==="pairModels"&&pairDraft===s){
+      back();
+      toast(result.detail||"已保存本频道的模型与思考设置。");
+    }
+  },"btn-primary");
+  save.disabled=disabled||dutyPending();
+  body.replaceChildren(para("仅用于本频道的双人讨论和接力。更换 WorkBuddy 模型后，可能需要重新开启值班。"),
+    codexSettings,wbSettings,line(btn("返回",modelsBack),save));
+  if(state.preview||!state.pair_options)body.prepend(para(state.preview?"模拟预览不读取或更改真实模型。":"暂未取得模型设置，请稍后刷新。"));
+  if(dutyPending())body.append(para("正在等待 WorkBuddy 接单，请稍后再修改设置。"));
+  if(info.notice)body.append(para(info.notice));
+  body.scrollTop=top;
+}
+on("pairModelsQuick",()=>pairModels());
+function dutyButton(compact=false){
+  const pending=dutyPending();
+  const b=btn(pending?"等待接单 · 刷新":"一键开启值班",
+    pending?()=>refresh(true):()=>pairRequest("start",{room_id:roomId}),
+    compact?"keycap-pill duty-alert":pending?"btn-secondary":"btn-primary");
+  b.disabled=!pending&&(pairBusy()||!state.pair_options||!state.collaboration?.desktop_pair||state.preview||!!state.clients.workbuddy?.paused);
+  b.title=pending?"刷新值班状态，不重复发送口令":"在 WorkBuddy 中自动发送固定值班口令";
+  return b;
+}
+async function copyDuty(){
+  try{await navigator.clipboard.writeText(standbyText);}
+  catch{
+    modal("复制值班口令","请复制下方内容，在 WorkBuddy 新对话粘贴并发送");
+    const t=field("值班口令",standbyText,"area",1000);
+    t.readOnly=true;body.append(t,line(btn("返回",quickSetup),btn("打开 WorkBuddy",()=>act("open",{client:"workbuddy"},quickSetup),"btn-primary")));
+    t.focus();t.select();return;
+  }
+  if(state.clients.workbuddy?.launch)await act("open",{client:"workbuddy"});
+  toast("口令已复制。在 WorkBuddy 新对话按 Ctrl + V，再按回车。");
+}
+function quickSetup(){
+  if(!state?.collaboration)return;
+  modal("开始双人讨论","双人设置 · "+room().name,"quickPair",roomId);
+  drawPair();
+}
+function drawPair(){
+  if(modalId!==roomId||!state.collaboration)return closeModal();
+  const c=state.collaboration,enabled=c.desktop_pair,cdx=mainActor("codex"),wb=state.clients.workbuddy||{};
+  const paused=primary.some(a=>state.clients[a]?.paused),waiting=onDuty(),pending=dutyPending()&&!waiting;
+  const key=JSON.stringify([roomId,enabled,c.mirror,c.native_only,c.auto_open,c.keep,cdx,wb.registered,wb.launch,wb.connected,
+    paused,waiting,state.preview,installingPair,pairAction,state.pair_options]);
+  if(key===modalVersion)return;
+  modalVersion=key;
+  const top=body.scrollTop;
+  const installed=state.preview||cdx.configured,ready=enabled&&installed&&!c.auto_open;
+  const busy=installingPair||(!installed&&!cdx.installable);
+  const configure=async()=>{
+    if(installingPair)return;
+    installingPair=true;drawPair();
+    const rid=roomId;
+    try{
+      if(!state.preview&&!wb.registered&&wb.detected&&!await act("sync",{client:"workbuddy",action:"auto"}))return;
+      if(!await collaborate({op:"set",room_id:rid,field:"desktop_pair",value:true}))return;
+      if(!installed&&cdx.installable)await act("install",{actor:"codex"},null,240000);
+    }finally{
+      installingPair=false;
+      if(modalKey==="quickPair"&&state)drawPair();
+    }
+  };
+  const apply=btn(busy?"正在配置，请稍候…":ready?"已配置双人讨论":"一键配置双人讨论",configure,"btn-primary");
+  apply.disabled=!!(ready||paused||busy);
+  const login=btn("登录 Codex",()=>act("login",{actor:"codex"},null,180000));
+  login.disabled=!cdx.can_login;
+  const route=block(line(el("strong","","01　准备两位助手"),guideButton()),
+    para(ready?"已选 Codex 和 WorkBuddy 桌面版。两边都登录过就跳到下一步。":
+      "连接 WorkBuddy 桌面版，复用已安装的 Codex。缺少 Codex 工具时将从官方源下载并校验安装，请预留 1.5 GB。"),
+    (c.mirror||c.auto_open)&&para("仅更改本频道，将关闭自动打开 Codex 和双端留全文。"),
+    paused&&para("接单已暂停，请先在连接管理中恢复。"),
+    line(apply,installed&&!state.preview&&login),
+    !state.preview&&para(installed?cdx.login_status||"首次使用请本人登录 Codex。":cdx.install_note||"请保持工作台打开。"));
+  route.classList.add("pair-route");
+  const wbSelected=!!state.pair_options?.selection?.wb_model;
+  const copy=btn(wb.launch?"复制口令并打开 WorkBuddy":"复制值班口令",copyDuty,"text-link-btn");
+  copy.disabled=!!(paused||state.preview||!enabled||pending||pairBusy());
+  if(enabled)route.append(line(btn("模型与思考",()=>pairModels(quickSetup)),
+    span("pair-summary",pairModelText("codex")+" / "+pairModelText("workbuddy"))));
+  const status=span("duty-state"+(waiting?" online":""),waiting?"正在值班":pending?"等待接单…":"尚未值班");
+  status.setAttribute("role","status");
+  const duty=block(line(el("strong","","02　让 WorkBuddy 接收任务"),status),
+    para(waiting?"已收到值班信号。请保持 WorkBuddy 对话打开。":
+      pending?"正在等 WorkBuddy 接单。请检查桌面上的信任提示，工作台会自动刷新。":
+      "点「一键开启值班」会在 WorkBuddy 新对话中发送固定值班口令。首次连接请按提示确认信任。"),
+    !waiting&&line(dutyButton(),btn("检查连接",()=>mcpSettings("workbuddy"),"text-link-btn")),
+    state.pair_options?.notice&&para(state.pair_options.notice),
+    !waiting&&!wb.registered&&para("请先安装并登录 WorkBuddy 桌面版。安装后点「检查连接」，首次使用按提示确认信任 bridgechat_win。"),
+    !waiting&&!pending&&(wbSelected?para("已指定 WorkBuddy 模型，请用一键开启值班。手工口令仅适用于「跟随客户端」。"):
+      line(copy,span("pair-summary","自动开启失败时，复制后到新对话粘贴并发送。"))),
+    para("一次值班最长 30 分钟，期间可连续讨论。"));
+  const begin=()=>{pick("discuss");drawAgents();};
+  const start=block(el("strong","","03　写问题，点发送"),
+    para("发送前可选主讲和 1 至 20 轮。默认一轮，两人各说一次，主讲再汇总，共调用 3 次。请留意账号额度。"),
+    enabled&&canDiscuss()&&line(btn("去双人讨论",begin,"btn-primary"),
+      !input.value&&btn("填入示例",()=>{
+        begin();
+        if(!input.value){
+          input.value="请写一则 60 字以内的读书会预告。已确定周三下午举行，地点另行通知。请检查有没有加入未确认的信息。";
+          input.dispatchEvent(new Event("input"));
+        }
+      })));
+  const advanced=el("details","pair-extra");
+  advanced.open=!!(c.mirror||body.querySelector(".pair-extra")?.open);
+  advanced.append(el("summary","","高级设置"),line(btn("原生会话",nativeThreads,"text-link-btn"),
+    btn(c.mirror?"双端留全文已开启":"双端留全文 · 本地助理",confirmMirror,"text-link-btn"),
+    btn("桌面值班说明",()=>standbyHelp(null,quickSetup),"text-link-btn"),
+    enabled&&btn("取消本频道配置",()=>collaborate({op:"set",room_id:roomId,field:"desktop_pair",value:false}),"text-link-btn")));
+  body.replaceChildren(route,duty,start,advanced);
+  if(state.preview)body.prepend(para("模拟预览仅演示设置，不安装工具或调用真实账号。"));
+  body.scrollTop=top;
+}
+on("mirrorQuick",quickSetup);
 function transcriptSummary(log){
   const job=state.jobs.find(j=>j.id===log.job_id);
   const m=job&&state.messages.find(m=>m.id===job.message_id);
@@ -877,7 +1094,7 @@ function drawNative() {
     return block(line(avatar(actor),el("strong","",name(actor)),span("collab-status",t.label||"暂无会话")),t.detail&&para(t.detail),controls);
   });
   const keep=settingSwitch("keep","保留客户端会话",modern?"关闭后清除会话链接，同时关闭双端留全文和自动打开。客户端原记录保留。":"单发与双人分别续聊。关闭会清除会话链接及自动打开设置，保留原记录。");
-  const autoOpen=settingSwitch("auto_open","自动打开 Codex","首次取得新会话编号时请求打开一次。需要保留会话。");
+  const autoOpen=settingSwitch("auto_open","自动打开 Codex","新频道默认关闭。开启后，等新会话整轮完成且本频道没有排队任务再打开。需要连续讨论时建议保持关闭。");
   const nativeOnly=settingSwitch("native_only","仅原生会话","Codex 使用桌面值班或保留的会话，WorkBuddy 使用桌面值班或本地助理。");
   const mirror=("mirror" in c)?settingSwitch("mirror","双端留全文","双人任务免值班。补交全文额外调用 1 次，超过 40,000 字仅本机留全文。"):null;
   const controls=block(el("strong","","本频道"),add(div("thread-grid"),mirror,keep,autoOpen,nativeOnly));
@@ -1057,6 +1274,37 @@ function scanCatalog(){
 }
 on("nativeThreads",nativeThreads);on("catalogOpen",openCatalog);
 on("editScope",openCatalog);on("clearScope",clearScope);
+const callCount=n=>2*n+1;
+function customRounds(){
+  modal("自定义讨论轮数","双人讨论 · "+room().name);
+  const count=field("讨论轮数",String(rounds),"number");
+  count.min="1";count.max="20";count.step="1";count.inputMode="numeric";
+  const preview=para("");
+  preview.setAttribute("role","status");
+  const answer=btn("应用轮数",()=>{
+    if(answer.disabled)return;
+    rounds=count.valueAsNumber;
+    updateCompose();closeModal();input.focus();
+  },"btn-primary");
+  count.oninput=()=>{
+    const value=count.valueAsNumber;
+    answer.disabled=!Number.isInteger(value)||value<1||value>20;
+    preview.textContent=answer.disabled?"请输入 1 到 20 之间的整数。":
+      "每轮两人各发言一次，主讲最后汇总，预计 "+callCount(value)+" 次调用。"+(state.collaboration?.mirror?"全文回执另需 1 次。":"");
+  };
+  count.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();answer.click();}};
+  body.append(label("输入 1 至 20 轮",count),preview,line(btn("取消",closeModal),answer));
+  count.oninput();count.focus();count.select();
+}
+function roundControl(){
+  const options=Object.fromEntries([1,2,3,5,10,20,rounds].map(n=>[n,n+" 轮"]));
+  options.custom="自定义…";
+  const menu=dropdown("讨论轮次",options,rounds,value=>{
+    if(value==="custom"){menu.value=rounds;return customRounds();}
+    rounds=Number(value);updateCompose();
+  });
+  return menu;
+}
 let composeVersion="";
 function updateCompose() {
   drawScope();
@@ -1069,7 +1317,8 @@ function updateCompose() {
   input.rows=1;
   input.rows=Math.max(1,Math.min(6,Math.round(input.scrollHeight / (parseFloat(getComputedStyle(input).lineHeight)||22))));
   const paired=state?.collaboration?.mirror&&["discuss","relay"].includes(mode);
-  const k=JSON.stringify([mode,lead,rounds,closed,state?.preview,paired,primary.map(a=>paired?mainActor(a):mainActor(a).available),mainActor(mode)]);
+  const desktop=state?.collaboration?.desktop_pair&&["discuss","relay"].includes(mode);
+  const k=JSON.stringify([mode,lead,rounds,closed,state?.preview,paired,desktop,pairBusy(),dutyPending(),!!state?.pair_options,primary.map(a=>paired||desktop?mainActor(a):mainActor(a).available),mainActor(mode)]);
   if(k===composeVersion) return;
   composeVersion=k;
   for(const b of $$("[data-target]")){
@@ -1089,20 +1338,22 @@ function updateCompose() {
     const discuss=mode==="discuss";
     const first=dropdown("主讲助手",{codex:"Codex 先发言",workbuddy:"WorkBuddy 先发言"},lead,a=>{lead=a;updateCompose();drawAgents();});
     c.append(first);
-    if(discuss) c.append(dropdown("讨论轮次",{1:"1 轮",2:"2 轮",3:"3 轮"},rounds,s=>{rounds=Number(s);updateCompose();}));
-    const calls=discuss?2*rounds+1:2;
+    if(discuss)c.append(roundControl());
+    const calls=discuss?callCount(rounds):2;
     const stage=discuss?name(lead)+" 汇总":name(lead==="codex"?"workbuddy":"codex")+" 复核交付";
-    c.append(span("compose-info",stage+" · "+calls+(paired?" + 1":"")+" 次"+(state?.preview?"模拟":"调用")));
+    c.append(span("compose-info",stage+" · 预计 "+calls+(paired?" + 1":"")+" 次"+(state?.preview?"模拟":"调用")));
     if(paired)c.append(btn("双端留全文",nativeThreads,"keycap-pill active"));
   }
   if(mode!=="note") {
     const missing=activeMembers.filter(a=>{
       const ag=mainActor(a);
+      if(desktop&&!state?.preview)return a==="workbuddy"?!onDuty():!ag.configured||state.clients[a]?.paused;
       if(!paired||state?.preview)return !ag.available;
       if(!ag.configured||!ag.available)return true;
       return a==="workbuddy"&&(!["auto","openapi"].includes(ag.route)||["offline","error","inactive"].includes(ag.assistant?.state));
     });
-    c.append(btn(missing.length&&!state?.preview?"设置 "+name(missing[0]):duo?"自动接单":modelText(mode)+" · "+badge(mode),
+    if(desktop)c.append(!onDuty()?dutyButton(true):btn(missing.length?"检查 Codex":"桌面值班中",quickSetup,"keycap-pill "+(missing.length?"duty-alert":"active")));
+    else c.append(btn(missing.length&&!state?.preview?"设置 "+name(missing[0]):duo?"自动接单":modelText(mode)+" · "+badge(mode),
       ()=>duo&&!missing.length?settings():agentSettings(missing[0]||mode),"keycap-pill"));
     if(!state?.preview && ["deepseek","openai"].includes(mode)) c.append(span("compose-info","将使用本机配置的付费 API"));
   } else c.append(span("compose-info","仅保存频道消息，不发起任务"));
@@ -1150,11 +1401,12 @@ input.onkeydown=e=>{
   }
   if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();submit();}
 };
-async function submit(){
+async function submit(confirmed=""){
   const text=input.value.trim();
   if(!text||!online||sending||room()?.archived||!state) return;
   const op=["relay","discuss","note"].includes(mode)?mode:"direct";
-  const task={room_id:roomId,text,reply_to:reply?.id||"",mode:op,target:op==="direct"?mode:"",lead,rounds};
+  if(state.collaboration?.desktop_pair&&["discuss","relay"].includes(op)&&!canDiscuss()){quickSetup();return toast("问题已保留，请先完成连接和值班。");}
+  const task={room_id:roomId,text,reply_to:reply?.id||"",mode:op,target:op==="direct"?mode:"",lead,rounds:op==="discuss"?rounds:1};
   const scope=selections.get(roomId);
   if(scope && useScope(mode)){
     const invalid=scopeProblem(scope);
@@ -1163,6 +1415,14 @@ async function submit(){
     task.connector_ids=[...scope.connectors];
   }
   const signature=JSON.stringify(task);
+  if(op==="discuss"&&rounds>3){
+    const check=JSON.stringify([signature,state.collaboration?.mirror,state.collaboration?.desktop_pair,state.pair_options?.selection]);
+    if(check!==confirmed)return confirmAction("确认讨论 "+rounds+" 轮？",
+      "两位助手各发言 "+rounds+" 次，"+name(lead)+" 再汇总，预计 "+callCount(rounds)+" 次调用。"+
+      (state.collaboration?.mirror?"全文回执另需 1 次。":"")+
+      (state.preview?"本次仅模拟。":"轮数越多，等待时间和账号用量越高。"),
+      "确认发送",()=>{closeModal();submit(check);});
+  }
   if(requestSig!==signature){requestSig=signature;requestId=uid();}
   sending=true;updateCompose();hideMention();
   try{
@@ -1173,7 +1433,7 @@ async function submit(){
   } catch(e){toast(e.message);}
   finally{sending=false;updateCompose();input.focus();}
 }
-on("btnSendMsg",submit);
+on("btnSendMsg",()=>submit());
 on("attachMedia",()=>$("mediaFile").click());
 $("mediaFile").onchange=async e=>{
   const f=e.target.files[0];e.target.value="";
@@ -1245,13 +1505,12 @@ let installingPair=false;
 const cliName=a=>a==="workbuddy"?"WorkBuddy Code":"Codex";
 function needsCli(a) {
   const ag=mainActor(a);
-  return !state.preview && !ag.available && ag.installable && !state.clients[a]?.paused
-    && (a!=="workbuddy" || ["auto","wbcode"].includes(ag.route||"auto"));
+  return a==="codex"&&!state.preview&&!ag.configured&&ag.installable&&!state.clients[a]?.paused;
 }
 function quickLogins() {
   const controls=line();
   controls.id="quickLogins";
-  for(const actor of primary) {
+  for(const actor of ["codex"]) {
     const login=btn("登录 "+cliName(actor),()=>act("login",{actor},null,180000));
     login.disabled=!mainActor(actor).can_login;
     login.title=login.disabled?"检测到相应命令行工具后可在这里登录":"请本人在官方页面完成登录";
@@ -1281,7 +1540,7 @@ function confirmInstalls() {
 }
 function firstSetup() {
   const tools=primary.filter(needsCli);
-  const box=block(el("strong","","首次接入"),para("安装后，请分别用本人的账号登录。WorkBuddy Code 需要独立登录和相应权限。"));
+  const box=block(el("strong","","首次接入"),para("点「双人设置」配置双人讨论，按提示让 WorkBuddy 桌面版接收任务。"));
   box.id="firstSetup";
   for(const actor of primary) {
     const ag=mainActor(actor), paused=state.clients[actor]?.paused;
@@ -1289,11 +1548,11 @@ function firstSetup() {
     box.append(kv(name(actor),detail));
   }
   if(tools.length || installingPair) {
-    const install=btn(installingPair?"正在提交安装…":"一起安装所缺工具",confirmInstalls,"btn-primary");
+    const install=btn(installingPair?"正在提交安装…":"一起安装所缺工具",()=>confirmInstalls(),"btn-primary");
     install.disabled=installingPair;
     box.append(line(install,span("compose-info",tools.map(cliName).join("、"))));
   }
-  box.append(quickLogins());
+  box.append(quickLogins(),line(btn("双人设置",quickSetup),guideButton()));
   return box;
 }
 const updateLabels={idle:"等待检查",checking:"正在检查",current:"已是最新版",ready:"可更新",applying:"正在安装",error:"更新未完成",waiting:"等待空闲",updated:"已更新"};
@@ -1455,12 +1714,14 @@ function drawUpdate() {
   else updateNotice();
 }
 function drawSettings() {
-  const key=JSON.stringify([state.preview,!!state.collaboration,installingPair,state.agents,state.update,updateAction,state.autostart,state.selftest,...primary.map(a=>clientStatus(a))]);
+  const key=JSON.stringify([state.preview,!!state.collaboration,state.collaboration?.desktop_pair,installingPair,state.agents,state.update,updateAction,state.autostart,state.selftest,...primary.map(a=>clientStatus(a))]);
   if(modalVersion===key) return;
   modalVersion=key;const top=body.scrollTop;
   const first=!state.preview&&primary.some(a=>!mainActor(a).available);
   body.replaceChildren(para(state.preview?"模拟预览没有连接真实服务，登录、安装、授权和配置写入均已关闭。":"用这台电脑上自己的账号登录。自动接单取决于各助手的可用通道，MCP 连接状态单独显示。订阅、命令行及 API 调用可能消耗额度。"),
-    block(el("strong","","主讲与讨论"),...primary.map(a=>memberRow(a)),
+    block(el("strong","","主讲与讨论"),...primary.map(a=>memberRow(a,state.collaboration?.desktop_pair?()=>pairModels(settings):null)),
+      state.collaboration?.desktop_pair&&line(btn("模型与思考",()=>pairModels(settings)),
+        ...primary.map(a=>btn(name(a)+" 连接设置",()=>agentSettings(a),"text-link-btn"))),
       state.collaboration&&line(btn("原生会话",nativeThreads),btn("专家与连接器",openCatalog)),
       !first&&!state.preview&&primary.some(a=>mainActor(a).can_login)&&quickLogins(),
       para("默认双人讨论。输入框下方可切换主讲、轮次和发送对象。")),
@@ -1625,10 +1886,10 @@ function drawAgentStatus(a) {
 }
 function guide() {
   modal("开始使用 BridgeChat","GUIDE · 使用说明");
-  body.append(block(el("strong","","1　使用这台电脑的账号"),
+  body.append(line(state&&btn("双人设置",quickSetup,"btn-primary"),guideButton()),block(el("strong","","1　使用这台电脑的账号"),
     para("从「助手」检查 Codex 和 WorkBuddy，分别完成所选通道的登录或授权。桌面 MCP 已注册或已连接，不代表能主动接单。模拟预览不会调用真实模型。")),
     block(el("strong","","2　直接发消息"),
-      para("输入问题，按 Enter 发送，Shift+Enter 换行。双人讨论默认由 Codex 起草，WorkBuddy 复核，再由 Codex 汇总。轮次可选 1 至 3 轮，对应 3、5、7 次调用，可能消耗额度。"),
+      para("输入问题，按 Enter 发送，Shift+Enter 换行。双人讨论可选 1 至 20 轮，每轮两人各发言一次，最后由主讲汇总。超过 3 轮会在发送前再次确认。"),
       para("双人接力由第二位直接交付。点击单个助手或键入 @ 选择单发。仅发到频道不会发起任务。带 ↗ 的成员需要在外部使用，可把结果录入本频道。")),
     block(el("strong","","3　检查进度和结果"),
       para("在本频道查看发言、阶段和最后汇总。点击「停止」可中止后续步骤，已经发出的请求仍可能计费。在「任务记录」检查未完成的任务，修复后可重试。")),
@@ -1662,6 +1923,8 @@ function draw() {
     if(modalKey==="assistant") drawAgentStatus(modalId);
     if(modalKey==="native") drawNative();
     if(modalKey==="mirror") drawMirrorLogin();
+    if(modalKey==="quickPair") drawPair();
+    if(modalKey==="pairModels") drawPairModels();
     if(modalKey==="catalog") drawCatalog();
   }
 }
