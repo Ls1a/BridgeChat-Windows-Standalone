@@ -1,9 +1,13 @@
-"""Optional single-tenant WorkBuddy OAuth service. No storage, browser tokens or access logs.
+"""BridgeChat WorkBuddy OAuth broker. Never send the provider refresh token to a client.
 
-Use only behind an authenticated network boundary and an HTTPS reverse proxy.
-See 部署说明.md and https://open.workbuddy.cn/docs/openapi for the grant contract.
+Use behind a trusted HTTPS reverse proxy. See 部署说明.md.
 """
 from collections import deque
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vault import Vault, VaultError
+from pages import shell, CSP
 from dataclasses import dataclass, field
 import hashlib
 from http import HTTPStatus
@@ -145,11 +149,7 @@ def _set_cookie(value="", age=0):
 
 
 def _page(message):
-    # Only static messages and the first eight lower-case hex digits can be inserted.
-    return ("<!doctype html><html lang='zh-CN'><meta charset='UTF-8'>"
-            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<title>BridgeChat 本地助理授权</title><main><h1>BridgeChat 本地助理授权</h1>"
-            + message + "</main></html>")
+    return shell("本地助理授权", message)
 
 
 @dataclass(repr=False)
@@ -164,7 +164,7 @@ class _Transaction:
 
 class Application:
     """Zero persistent state. Run exactly one process for a given origin."""
-    def __init__(self, origin, client_id, client_secret, *, clock=time.monotonic):
+    def __init__(self, origin, client_id, client_secret, *, vault=None, clock=time.monotonic):
         try:
             parsed = urlsplit(origin)
             labels = (parsed.hostname or "").split(".")
@@ -181,6 +181,9 @@ class Application:
                 raise ValueError()
         except Exception:
             raise ValueError("请检查授权服务的 HTTPS 域名、应用编号和服务端密钥。") from None
+        if vault is None:
+            raise ValueError("未配置授权存储。")
+        self.vault = vault
         self.authority = parsed.netloc
         self.callback = origin + "/callback"
         self._client_id = client_id
@@ -247,8 +250,8 @@ class Application:
                      "<p>只在你刚从本机发起登录、核对码一致且确认是本人账号时继续。"
                      "如果链接来自陌生人或其他设备，请直接关闭本页，切勿代他人授权。</p>"
                      "<p>授权范围包括读取本地助理的在线状态和消息历史，以及发送消息。"
-                     "该服务会代为换取和续期令牌，仅在你信任这台服务及其管理员时继续。</p>"
-                     "<p><a href='/confirm' rel='noreferrer'>核对一致，前往 WorkBuddy 登录并授权</a></p>")
+                     "本服务在服务器端加密保管续期令牌，Windows 保存设备凭证和短期访问令牌。仅在信任该服务时继续。</p>"
+                     "<p><a href='/confirm' rel='noreferrer'>核对一致，前往 WorkBuddy 登录并授权</a></p><p><a href='/privacy' rel='noreferrer' target='_blank'>了解授权与数据处理</a></p>")
         return 200, page, [_set_cookie(cookie, START_TTL)]
 
     def _lookup(self, cookie, phase):
@@ -308,10 +311,14 @@ class Application:
             if not current or current.phase != "ready":
                 return 202, {"status": "pending"}, []
             remaining = current.tokens["expires_in"] - int(self._clock() - current.issued)
-            result = dict(current.tokens, expires_in=remaining)
+            tokens = current.tokens
             self._finish(key)
             _require(remaining > 0, 410)
-            return 200, result, []
+        # The refresh_token field in the Windows protocol is an opaque device
+        # handle for 2.3 interoperability. It never contains an upstream credential.
+        handle = self.vault.issue(tokens["refresh_token"])
+        return 200, dict(access_token=tokens["access_token"], refresh_token=handle,
+                         expires_in=remaining), []
 
     def _route(self, env):
         self.purge()
@@ -323,6 +330,9 @@ class Application:
         query = env.get("QUERY_STRING", "")
         _require(len(query) <= 4096)
         if method == "GET":
+            if path == "/privacy" and not query:
+                from pages import landing
+                return 200, landing(True, True), []
             _require(env.get("CONTENT_LENGTH", "") in ("", "0"))
             if path == "/start":
                 return self._start(env, query)
@@ -333,17 +343,20 @@ class Application:
         if method == "POST":
             if path == "/claim":
                 return self._claim(env)
-            if path == "/refresh":
-                refresh = _read_native(env, "refresh_token")
-                _require(_credential(refresh))
-                return 200, self._exchange(refresh=refresh), []
+            if path in ("/refresh", "/revoke"):
+                handle = _read_native(env, "refresh_token")
+                _require(isinstance(handle, str) and re.fullmatch(r"bc2_[A-Za-z0-9_-]{43}", handle))
+                if path == "/revoke":
+                    self.vault.revoke(handle)
+                    return 200, {"status": "removed"}, []
+                return 200, self.vault.renew(handle, lambda token: self._exchange(refresh=token)), []
         raise Refused(404)
 
     def __call__(self, env, start_response):
         try:
             code, body, extra = self._route(env)
         except Exception as error:
-            code = error.status if isinstance(error, Refused) else 500
+            code = error.status if isinstance(error, (Refused, VaultError)) and error.status in _ERRORS else 500
             extra = []
             if env.get("REQUEST_METHOD") == "GET":
                 body = _page("<p>" + _ERRORS[code] + "</p><p>仅接受本人从本机工作台发起的授权。</p>")
@@ -357,7 +370,7 @@ class Application:
                    ("Content-Length", str(len(data))), ("Cache-Control", "no-store"),
                    ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"),
                    ("X-Frame-Options", "DENY"), ("Cross-Origin-Resource-Policy", "same-origin"),
-                   ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")]
+                   ("Content-Security-Policy", CSP)]
         start_response(f"{code} {HTTPStatus(code).phrase}", headers + extra)
         return [data]
 
@@ -418,9 +431,14 @@ class _LocalServer(ThreadingMixIn, WSGIServer):
 
 
 def create_app():
+    import redis
+    store = redis.Redis.from_url(os.environ["BRIDGECHAT_REDIS_URL"], socket_timeout=3,
+                                 socket_connect_timeout=3)
+    store.ping()
     return Application(os.environ.get("BRIDGECHAT_ORIGIN", ""),
                        os.environ.get("WORKBUDDY_CLIENT_ID", ""),
-                       os.environ.get("WORKBUDDY_CLIENT_SECRET", ""))
+                       os.environ.get("WORKBUDDY_CLIENT_SECRET", ""),
+                       vault=Vault(store, os.environ["BRIDGECHAT_SEALING_KEY"]))
 
 
 if __name__ == "__main__":

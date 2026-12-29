@@ -15,6 +15,7 @@ from urllib.parse import urlsplit, parse_qs, urlencode
 APP=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(APP),str(APP/"authorization")]
 import connections,desk,providers,server,wb_login,wb_direct
+from test_vault import Store
 
 ISSUER="https://login.example.org"
 
@@ -29,7 +30,8 @@ class ApplicationPair(unittest.TestCase):
         data=home/"data"
         data.mkdir()
         (data/"workbuddy-issuer.txt").write_text(ISSUER+"\n",encoding="utf8")
-        self.app=server.Application(ISSUER,"synthetic-client","demo-private-value")
+        self.app=server.Application(ISSUER,"synthetic-client","demo-private-value",
+                                    vault=server.Vault(Store(),"s"*32))
         self.steps=[]
         self.seen=[]
         self.now=1790000000
@@ -132,6 +134,9 @@ class ApplicationPair(unittest.TestCase):
         wire=Mock()
         def request(method,path,body,headers):
             code,_,raw=self.wsgi(method,path,body=body)
+            if path in ("/claim","/refresh") and code==200:
+                self.assertTrue(json.loads(raw)["refresh_token"].startswith("bc2_"))
+                self.assertNotIn(b"renew-",raw+body)
             wire.getresponse.return_value=SimpleNamespace(status=code,read=io.BytesIO(raw).read)
         wire.request.side_effect=request
         return wire

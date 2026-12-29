@@ -1,0 +1,5 @@
+cffi==2.1.1
+cryptography==51.0.1
+pycparser==3.12
+redis==8.2.1
+waitress==3.0.2

@@ -1,0 +1,26 @@
+services:
+  - type: keyvalue
+    name: bridgechat-grants
+    plan: free
+    region: singapore
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+  - type: web
+    name: bridgechat-wb-login
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: authorization
+    autoDeployTrigger: 'off'
+    buildCommand: "python -m pip install --only-binary=:all: -r requirements.txt"
+    startCommand: python -IB render_app.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: '3.14.11'
+      - key: BRIDGECHAT_REDIS_URL
+        fromService:
+          type: keyvalue
+          name: bridgechat-grants
+          property: connectionString
+      - key: BRIDGECHAT_SEALING_KEY
+        generateValue: true
