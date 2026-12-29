@@ -191,6 +191,7 @@
       <div id="updateNotice" role="status" hidden>
         <span id="updateMessage"></span><button type="button" class="keycap-pill" id="updateAction"></button>
       </div>
+      <div id="collabInline"></div>
       <div id="inRoomSearchBar" class="v3-search-bar hidden" role="search" aria-label="群内消息搜索">
         <input id="inRoomSearchInput" type="text" placeholder="搜索本频道消息正文或发送者…" autocomplete="off" />
         <select id="inRoomSearchSender" class="keycap-select" aria-label="按成员筛选">
@@ -241,6 +242,10 @@
           </div>
 
           <div id="composerCard" class="composer-card">
+            <div id="pickedScope" hidden>
+              <button id="editScope" type="button" class="text-link-btn"></button>
+              <button id="clearScope" type="button" class="text-link-btn">清除选择</button>
+            </div>
             <div id="replyQuoteBar" class="reply-quote-bar hidden">
               <div class="reply-quote-content">
                 <span class="quote-bar-mark"></span>
@@ -312,6 +317,18 @@
             <span id="memberCountBadge" class="section-num">03+</span>
           </div>
           <div id="agentDialGrid" class="agent-dial-grid"></div>
+          <div id="collabSide">
+            <nav id="collabLinks" hidden aria-label="双端协作">
+              <button type="button" id="nativeThreads" class="keycap-pill">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h15l-4-4M20 17H5l4 4"/></svg>
+                原生会话
+              </button>
+              <button type="button" id="catalogOpen" class="keycap-pill">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7m-3.5-3.5v7"/></svg>
+                专家与连接器
+              </button>
+            </nav>
+          </div>
           <div id="detailMembers" class="extra-member-list"></div>
         </section>
 

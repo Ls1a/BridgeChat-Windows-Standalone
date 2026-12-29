@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import threading
 import time
 
@@ -108,7 +109,7 @@ class Workspace:
             return self.updates.handle(payload["action"])
         if self.updates.blocked:
             raise ValueError("安装更新中，请等待工作台重新打开。")
-        if name in ("send","import","stop","retry","room","note","conclusion"):
+        if name in ("collab","send","import","stop","retry","room","note","conclusion"):
             with self.studio.lock:
                 if self.updates.blocked:
                     raise ValueError("请等待更新完成。")
@@ -212,9 +213,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.output(403, dict(ok=False, error="此页面已失效，请从桌面重新打开。"))
         try:
             size = int(self.headers.get("Content-Length", ""))
-            if not 0 < size <= 65536:
+            if not 0 < size <= (5600000 if self.path=="/api/collab" else 65536):
                 raise ValueError
             payload = json.loads(self.rfile.read(size).decode("utf-8"))
+            if size>65536 and (not isinstance(payload,dict) or payload.get("op")!="import"):
+                raise ValueError
         except (ValueError, RecursionError):
             return self.output(400, dict(ok=False, error="无法读取请求。"))
         try:
@@ -295,6 +298,12 @@ def start(data, make_manager, show=_show, factory=Workspace):
                     desk.updates.tick()
                 except Exception:
                     desk.updates.next=now+300
+                try:
+                    if not desk.updates.blocked and desk.studio.tick():
+                        desk.last_request=now
+                except sqlite3.OperationalError:
+                    # Retry on the next main-loop poll. Peer submission rejects an expired heartbeat.
+                    pass
                 if reopen.exists():
                     reopen.unlink(missing_ok=True)
                     present()

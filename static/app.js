@@ -344,6 +344,8 @@ function syncSidebars() {
   const left=!$("leftSidebar").classList.contains("collapsed"), right=!$("rightSidebar").classList.contains("collapsed");
   $("btnToggleLeft").classList.toggle("active",left);
   $("btnToggleRight").classList.toggle("active",right);
+  const collabTarget=$(right&&innerWidth>1180?"collabSide":"collabInline");
+  if($("collabLinks").parentNode!==collabTarget) collabTarget.append($("collabLinks"));
   $("drawerBackdrop").classList.toggle("visible",(left && innerWidth<=900)||(right && innerWidth<=1180));
 }
 function collapse() {
@@ -642,8 +644,273 @@ function editNote() {
 }
 
 
+// Native threads, WorkBuddy's catalog and the per-channel selection for the next eligible task.
+const selections=new Map();
+const kinds={expert:"专家",team:"专家团",connector:"连接器"};
+const useScope=target=>["workbuddy","discuss","relay"].includes(target);
+const cards=()=>state?.collaboration?.cards||[];
+const entryFor=id=>cards().find(c=>c.id===id);
+const cardNames=scope=>[scope.expert,...scope.connectors].filter(Boolean).map(id=>entryFor(id)?.name||"已移除");
+function scopeProblem(scope) {
+  if(!state?.collaboration) return "协作目录暂不可用，请重新检查选择。";
+  if(scope.expert&&(!entryFor(scope.expert)||entryFor(scope.expert).kind==="connector")) return "所选专家或团队已移除，请重新选择。";
+  if(scope.connectors.some(id=>entryFor(id)?.kind!=="connector"||!entryFor(id)?.allowed))
+    return "已选连接器被移除或撤销授权，请重新选择。";
+  return "";
+}
+function drawScope(){
+  const col=state?.collaboration;
+  $("collabLinks").hidden=!col;
+  const s=selections.get(roomId);
+  $("pickedScope").hidden=!s||!state;
+  if(!s||!state) return;
+  const names=cardNames(s).join("、");
+  const prefix=scopeProblem(s)?"选择已失效":useScope(mode)?"下一条":"已暂存，仅供双人或 WorkBuddy 使用";
+  $text("editScope",prefix+" · "+names);
+  $("editScope").title=names;
+  $("clearScope").disabled=$("editScope").disabled=!!sending;
+}
+function clearScope(){
+  selections.delete(roomId);drawScope();
+  if(panel.open&&modalKey==="catalog") drawCatalog();
+}
+function selectCard(c) {
+  if(sending) return toast("请等待本次消息发送完成。");
+  const old=selections.get(roomId)||{expert:"",connectors:[]};
+  const s={expert:old.expert,connectors:[...old.connectors]};
+  if(c.kind==="connector"){
+    if(s.connectors.includes(c.id)) s.connectors=s.connectors.filter(id=>id!==c.id);
+    else {
+      if(!c.allowed) return authorize(c);
+      if(s.connectors.length>=3) return toast("每条任务最多选择 3 个连接器。");
+      s.connectors.push(c.id);
+    }
+  } else s.expert=s.expert===c.id?"":c.id;
+  if(s.expert||s.connectors.length) selections.set(roomId,s);else selections.delete(roomId);
+  drawScope();drawCatalog();
+}
+function forgetEntry(id) {
+  for(const [rid,s] of selections) {
+    if(s.expert===id) s.expert="";
+    s.connectors=s.connectors.filter(v=>v!==id);
+    if(!s.expert&&!s.connectors.length)selections.delete(rid);
+  }
+  drawScope();
+}
+function collaborate(data,then) {
+  if(!state?.collaboration||!online) return toast("工作台尚未连接，请稍后重试。");
+  return act("collab",data,then,30000);
+}
+const threadOp=(op,actor,then)=>collaborate({op,room_id:roomId,actor},then);
+function settingSwitch(field,label,details) {
+  const value=!!state.collaboration[field];
+  const action=()=>{
+    const set=then=>collaborate({op:"set",room_id:roomId,field,value:!value},then);
+    if(field==="duplex"&&!value){
+      confirmAction("开启双端互调？","全局生效，仅默认频道接受委派。已连接的 Codex 与 WorkBuddy 可通过本机 MCP 检索专家、专家团和已授权连接器，向对方委派文字任务并交回结果。任务文字会发给对方，调用可能消耗两端额度。关闭后将停止尚未完成的互调任务。","确认开启",()=>set(nativeThreads),nativeThreads);
+    }else set();
+  };
+  const b=btn(value?"已开启":"已关闭",action,"keycap-pill"+(value?" active":""));
+  b.setAttribute("role","switch");b.setAttribute("aria-label",label);b.setAttribute("aria-checked",String(value));
+  return add(div("collab-setting"),add(div(""),el("strong","",label),para(details)),b);
+}
+function nativeThreads(){
+  if(!state?.collaboration) return;
+  modal("原生会话","NATIVE · "+room().name,"native");
+  drawNative();
+}
+function drawNative() {
+  const c=state?.collaboration;
+  if(!c)return;
+  const key=JSON.stringify([roomId,c.threads,c.keep,c.auto_open,c.native_only,c.duplex,state.preview]);
+  if(modalVersion===key)return;
+  const top=body.scrollTop;
+  modalVersion=key;
+  const threadCards=primary.map(actor=>{
+    const t=c.threads?.[actor]||{};
+    const controls=line();
+    if(t.can_open&&!state.preview)controls.append(btn(actor==="workbuddy"?"打开 WorkBuddy Code 命令行":"打开 Codex",()=>threadOp("open",actor),"btn-primary"));
+    if(t.can_reset)controls.append(btn("重新开始",()=>confirmAction("重新开始 "+name(actor)+" 会话？","仅重置本频道与该助手的会话关联。原软件中的历史记录会保留。","重新开始",()=>threadOp("reset",actor,nativeThreads),nativeThreads)));
+    controls.append(btn("接单设置",()=>agentSettings(actor),"text-link-btn"));
+    return block(line(avatar(actor),el("strong","",name(actor)),span("collab-status",t.label||"暂无会话")),t.detail&&para(t.detail),controls);
+  });
+  body.replaceChildren(...threadCards,
+    block(el("strong","","本频道"),
+      settingSwitch("keep","保留客户端会话","单发与双人任务分别续聊。关闭会清除本频道保存的会话链接，同时关闭自动打开，客户端原有记录保留。"),
+      settingSwitch("auto_open","自动打开 Codex","需先保留会话。首次取得新会话编号时，请求桌面端打开一次。后续回复不重复打开。"),
+      settingSwitch("native_only","仅原生会话","Codex 使用桌面值班或保留的会话，WorkBuddy 使用桌面值班或本地助理。其他通道不会代替它们接单。")),
+    block(el("strong","","全局设置"),
+      settingSwitch("duplex","双端互调","允许双方通过 MCP 检索目录并互相委派文字任务。仅默认频道接收，可能消耗额度。")),
+    para("WorkBuddy Code 命令行会话与普通 WorkBuddy 桌面对话分开。需要在桌面中查看时，请在对应对话开启值班。"),
+    line(btn("值班说明",()=>standbyHelp(null,nativeThreads)),btn("专家与连接器",openCatalog),btn("全部助手",settings,"text-link-btn")));
+  if(state.preview)body.prepend(para("模拟预览不访问真实会话，也不会打开桌面客户端。"));
+  body.scrollTop=top;
+}
+function standbyHelp(card,back=returnToCatalog){
+  modal("在客户端开启值班","MCP · 桌面对话");
+  const guide=(actor,description,instructions)=>block(el("strong","",name(actor)+" 桌面对话"),
+    para(description),div("standby-content",instructions),
+    line(btn("复制 "+name(actor)+" 值班说明",()=>copyText(instructions)),
+      !state.preview&&state.clients[actor]?.launch&&btn("打开 "+name(actor),()=>act("open",{client:actor}),"btn-primary"),
+      btn("检查接入",()=>mcpSettings(actor),"text-link-btn")));
+  const wb=card?.kind==="connector"?"请召唤能使用「"+card.name+"」的专家或专家团，在 WorkBuddy 内完成该连接器的授权。":
+    "在 WorkBuddy 中召唤"+(card?kinds[card.kind]+"「"+card.name+"」":"需要的专家或专家团")+"，确认已信任 bridgechat_win。";
+  body.append(para("如需在原生对话中接单，请在相应客户端的对话中发送一次值班说明。值班最长 30 分钟，可能需要本人确认。"),
+    guide("workbuddy",wb,"请使用 bridgechat_win 的 bridgechat_standby 值班。根据当前身份，传 expert 为已启用的专家名，或传 team 为专家团名，二者只选一项。connectors 只列可用的只读连接器名称，以英文逗号分隔。仅在本次授权范围内查询，用 bridgechat_deliver 交回文字，used_connectors 只填实际使用的连接器名称，以英文逗号分隔，没用则留空。交回后继续等待，收到 end 或我叫停时结束。"),
+    guide("codex","如需让 Codex 在当前桌面对话接单，请保持对话打开。","请使用 bridgechat_win 的 bridgechat_standby 值班，不传 expert、team 或 connectors。收到任务后按说明用 bridgechat_deliver 交回文字，不再转派。继续等待，收到 end 或我叫停时结束。"),
+    para("回到目录查看值班状态。目录登记与值班状态无法证明完成了查询，实际使用情况请核对回帖。"),
+    line(btn("返回",back)));
+}
+
+let catalogQuery="",catalogFilter="all";
+function openCatalog(){
+  catalogQuery="";catalogFilter="all";returnToCatalog();
+}
+function returnToCatalog(){
+  if(!state?.collaboration) return;
+  modal("专家与连接器","WORKBUDDY · "+room().name,"catalog");
+  const controls=line();
+  const q=field("搜索目录",catalogQuery,"search",100,"搜索名称、标签或说明…");
+  q.id="catalogQuery";
+  q.oninput=()=>{catalogQuery=q.value;drawCatalog();};
+  const filters=dropdown("筛选目录",{all:"全部类型",...kinds,live:"正在值班",allowed:"已授权连接器"},catalogFilter,v=>{catalogFilter=v;drawCatalog();});
+  controls.append(q,filters);
+  const tools=line(btn("手动登记",newCatalogEntry),btn("值班说明",()=>standbyHelp()),btn("最近协作",recentCollaboration,"text-link-btn"));
+  if(!state.preview){
+    const file=el("input");file.type="file";file.hidden=true;file.id="catalogFile";file.accept=".zip,.json";
+    file.onchange=()=>{const f=file.files[0];file.value="";if(f) importEntry(f);};
+    tools.insertBefore(btn("导入文件",()=>file.click()),tools.children[1]);
+    tools.insertBefore(btn("扫描缓存",scanCatalog),tools.children[2]);tools.append(file);
+  }
+  const opts=div("catalog-options");opts.id="catalogOptions";
+  const results=div("catalog-results");results.id="catalogResults";
+  const foot=div("catalog-footer");foot.id="catalogFooter";
+  body.append(controls,tools,opts,results,foot);
+  if(state.preview)body.prepend(para("模拟目录仅供体验，不扫描电脑或访问真实服务。"));
+  drawCatalog();
+}
+function drawCatalog() {
+  const c=state?.collaboration;
+  if(!c||!$("catalogResults")) return;
+  const s=selections.get(roomId);
+  const version=JSON.stringify([catalogQuery,catalogFilter,c.cards,c.match,s,mode]);
+  if(modalVersion===version) return;
+  modalVersion=version;
+  const list=$("catalogResults"),foot=$("catalogFooter"),top=body.scrollTop;
+  $("catalogOptions").replaceChildren(settingSwitch("match","按任务自动检索","自动匹配专家或专家团。连接器需已允许只读，且在原问题中点名。开启双端互调后，Codex 也可检索目录。"));
+  const query=catalogQuery.trim().toLowerCase();
+  const found=cards().filter(card=>{
+    if(catalogFilter==="live"&&!card.live) return false;
+    if(catalogFilter==="allowed"&&!(card.kind==="connector"&&card.allowed)) return false;
+    if(kinds[catalogFilter]&&catalogFilter!==card.kind) return false;
+    return [card.name,card.description,card.source,...(card.tags||[]),...(card.connectors||[])].join(" ").toLowerCase().includes(query);
+  });
+  list.replaceChildren(add(div("catalog-caption"),span("",found.length+" 项 · 目录登记不代表已调用"),
+    !state.preview&&span("","专家 ZIP / plugin.json ≤ 4 MiB")));
+  if(!found.length)list.append(div("empty-state",cards().length?"没有符合条件的项目。":"目录为空，可手动登记或在 WorkBuddy 内开启专家值班。"));
+  for(const card of found) {
+    const tool=card.kind==="connector",picked=tool?s?.connectors.includes(card.id):s?.expert===card.id;
+    const row=div("catalog-card"+(picked?" selected":""));row.dataset.entryId=card.id;
+    const available=span("collab-status"+(card.live?" online":""),card.live?"值班中":"未值班");
+    const header=line(span("catalog-kind",kinds[card.kind]||"成员"),el("strong","",card.name),available);
+    const tags=[card.source,...(card.tags||[]),tool?(card.allowed?"已允许只读":"尚未允许"):""].filter(Boolean);
+    const links=card.connectors||[];
+    const buttons=line();
+    if(!tool||card.allowed||picked) {
+      const select=btn(picked?"取消选择":"用于下一条",()=>selectCard(card),picked?"keycap-pill active":"keycap-pill");
+      select.setAttribute("aria-pressed",String(!!picked));buttons.append(select);
+    }
+    if(tool) buttons.append(btn(card.allowed?"撤销只读":"允许只读查询",()=>authorize(card),"text-link-btn"));
+    if(!card.live) buttons.append(btn("如何连接",()=>standbyHelp(card),"text-link-btn"));
+    if(!card.live||card.source!=="桌面值班自报"||card.allowed)buttons.append(btn("移除",()=>removeEntry(card),"text-link-btn remove-entry"));
+    row.append(header);
+    if(card.description)row.append(para(card.description));
+    if(tags.length)row.append(div("catalog-meta",tags.join(" · ")));
+    if(links.length)row.append(div("catalog-meta","关联连接器 · "+links.join("、")));
+    row.append(buttons);list.append(row);
+  }
+  const eligible=useScope(mode);
+  const footer=line();
+  if(s) {
+    const offline=s.expert&&!entryFor(s.expert)?.live;
+    const lineText=scopeProblem(s)||("下一条 · "+cardNames(s).join("、")+(offline?" · 未值班时仅参考简介":""));
+    footer.append(span("scope-summary",lineText),btn("清除选择",clearScope,"text-link-btn"));
+  }
+  if(s&&!eligible)footer.append(btn("切到 WorkBuddy",()=>pick("workbuddy")),btn("切到双人讨论",()=>pick("discuss"),"btn-primary"));
+  else footer.append(btn(s?"完成选择":"返回对话",()=>{closeModal();collapse();input.focus();},"btn-primary"));
+  foot.replaceChildren(footer);
+  body.scrollTop=top;
+}
+function recentCollaboration() {
+  modal("最近协作","ACTIVITY · "+room().name);
+  body.append(para("「申请只读」列出任务请求的连接器。使用情况由接单端自报，标记「未确认使用」时没有收到使用回执，请核对助手回复。"));
+  const recent=state?.collaboration?.recent||[];
+  if(!recent.length)body.append(div("empty-state","当前暂无记录。"));
+  for(const r of recent) body.append(block(el("strong","",names[r.actor]||r.actor||"助手"),
+    r.expert&&kv("专家或专家团",r.expert),r.connectors?.length&&kv("申请只读",r.connectors.join("、")),para(r.detail||"")));
+  body.append(btn("返回目录",returnToCatalog));
+}
+function authorize(card) {
+  const value=!card.allowed;
+  const ask=value?"允许「"+card.name+"」只读查询？":"撤销「"+card.name+"」的只读委托？";
+  const info=value?"所有频道都可委托 WorkBuddy 使用此连接器进行只读查询。可手动选择，也可以在问题中点名并开启自动检索。请使用桌面值班或本地助理，在 WorkBuddy 内完成授权。查询内容和结果可能出现在双方讨论与频道中。请勿在 BridgeChat 填写连接器凭据。":"仅撤销本工作台的只读委托，并停止相关未完成任务。已发出的请求无法撤回。撤销服务商授权请到 WorkBuddy 或相应服务中操作。";
+  confirmAction(ask,info,value?"确认允许只读":"确认撤销",()=>collaborate({op:"allow",id:card.id,value},()=>{
+    if(!value)forgetEntry(card.id);
+    returnToCatalog();
+  }),returnToCatalog);
+}
+function removeEntry(card){
+  confirmAction("移除「"+card.name+"」？","只移除本工作台的目录记录，保留 WorkBuddy 中的原始专家、连接器与授权。","确认移除",()=>collaborate({op:"remove",id:card.id},()=>{
+    forgetEntry(card.id);returnToCatalog();
+  }),returnToCatalog);
+}
+function newCatalogEntry(){
+  modal("手动登记","WORKBUDDY · 目录");
+  const title=field("名称","","text",96,"工作台中显示的名称");
+  const type=dropdown("登记类型",kinds,"expert",v=>{linksLabel.hidden=v==="connector";});
+  const desc=field("用途说明","","area",360,"简述擅长领域或用途，不填写账号、密钥或原始数据");
+  const tags=field("标签","","text",400,"多个标签用逗号分隔");
+  const links=field("关联连接器","","text",500,"只填名称，以逗号分隔");
+  const linksLabel=label("关联连接器",links);
+  const split=n=>[...new Set(n.value.split(/[,，、\n]/).map(s=>s.trim()).filter(Boolean))];
+  const save=()=>{
+    if(!title.value.trim()) return toast("请填写名称。");
+    const entry={name:title.value.trim(),kind:type.value,description:desc.value.trim(),tags:split(tags),connectors:type.value==="connector"?[]:split(links)};
+    if(entry.tags.length>16||entry.connectors.length>16) return toast("标签和关联连接器各最多登记 16 项。");
+    if(entry.tags.some(t=>t.length>64)||entry.connectors.some(t=>t.length>128)) return toast("单个标签限 64 字，单个连接器名称限 128 字。");
+    collaborate({op:"add",entry},openCatalog);
+  };
+  body.append(para("仅登记名称与用途，方便检索。关联名称不会自动授予任何权限。"),label("登记类型",type),label("名称",title),
+    label("用途说明",desc),label("标签",tags),linksLabel,line(btn("取消",returnToCatalog),btn("保存登记",save,"btn-primary")));
+  title.focus();
+}
+async function importEntry(file) {
+  if(state.preview) return;
+  if(!/(\.zip$)|(^plugin\.json$)/i.test(file.name)) return toast("请选取专家 ZIP 或 plugin.json。");
+  if(file.size>4*1024*1024 || !file.size)return toast("请选择非空、大小不超过 4 MiB 的文件。");
+  confirmAction("导入专家目录？","将在本机解析你选取的「"+trim(file.name,72)+"」中的描述信息，不执行插件。请只选择你有权使用且不含凭据的文件。","确认导入",async()=>{
+    if(loadingText)return;
+    loadingText=true;
+    try {
+      const data=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();reader.onerror=reject;
+        reader.onload=()=>resolve(String(reader.result).split(",")[1]);
+        reader.readAsDataURL(file);
+      });
+      if(data)await collaborate({op:"import",data},openCatalog);
+      else toast("文件内容无效。");
+    }catch{toast("未能读取文件。");}finally{loadingText=false;}
+  },returnToCatalog);
+}
+function scanCatalog(){
+  if(state.preview)return;
+  confirmAction("扫描本机专家目录？","经你同意，在这台电脑的 CodeBuddy 缓存内读取 plugin.json 的元数据，登记可检索的名称和说明。不执行插件，也不读取登录凭据。","同意扫描",()=>collaborate({op:"scan"},openCatalog),returnToCatalog);
+}
+on("nativeThreads",nativeThreads);on("catalogOpen",openCatalog);
+on("editScope",openCatalog);on("clearScope",clearScope);
 let composeVersion="";
 function updateCompose() {
+  drawScope();
   const closed=!!room()?.archived;
   const valid=online && state?.room_id===roomId && !closed;
   input.disabled=sending||closed;
@@ -730,11 +997,19 @@ async function submit(){
   if(!text||!online||sending||room()?.archived||!state) return;
   const op=["relay","discuss","note"].includes(mode)?mode:"direct";
   const task={room_id:roomId,text,reply_to:reply?.id||"",mode:op,target:op==="direct"?mode:"",lead,rounds};
+  const scope=selections.get(roomId);
+  if(scope && useScope(mode)){
+    const invalid=scopeProblem(scope);
+    if(invalid) return toast(invalid);
+    task.expert_id=scope.expert;
+    task.connector_ids=[...scope.connectors];
+  }
   const signature=JSON.stringify(task);
   if(requestSig!==signature){requestSig=signature;requestId=uid();}
   sending=true;updateCompose();hideMention();
   try{
     await api("send",{...task,request_id:requestId});
+    if(task.connector_ids && scope===selections.get(roomId)) selections.delete(roomId);
     requestSig=requestId="";input.value="";setReply(null);resetSearch();autoScroll=true;
     await refresh(true);
   } catch(e){toast(e.message);}
@@ -874,6 +1149,7 @@ function blockedUpdate() {
   if(sending||composingText||loadingText||installingPair||actionsInFlight) return "请等待当前操作完成。";
   if(state.jobs.some(active)) return "请等待任务完成。";
   if(input.value||reply) return "请先处理当前频道的草稿或引用。";
+  if(selections.size) return "请先处理已选择的专家或连接器。";
   for(const [rid,d] of drafts) {
     if(rid!==roomId && (d.text||d.reply)){
       const r=state.rooms.find(r=>r.id===rid);
@@ -959,7 +1235,7 @@ function manualUpdate() {
 function updateControls() {
   const u=state.update;
   const box=block();box.id="versionControls";
-  const title=el("strong","","BridgeChat Windows · v"+(u?.version||"2.1.0"));
+  const title=el("strong","","BridgeChat Windows · v"+(u?.version||"2.2.0"));
   if(state.preview||!u) {
     box.append(title,para(state.preview?"模拟预览关闭联网更新。":"当前版本未提供更新服务。"));
     return box;
@@ -1021,12 +1297,13 @@ function drawUpdate() {
   else updateNotice();
 }
 function drawSettings() {
-  const key=JSON.stringify([state.preview,installingPair,state.agents,state.update,updateAction,state.autostart,state.selftest,...primary.map(a=>clientStatus(a))]);
+  const key=JSON.stringify([state.preview,!!state.collaboration,installingPair,state.agents,state.update,updateAction,state.autostart,state.selftest,...primary.map(a=>clientStatus(a))]);
   if(modalVersion===key) return;
   modalVersion=key;const top=body.scrollTop;
   const first=!state.preview&&primary.some(a=>!mainActor(a).available);
   body.replaceChildren(para(state.preview?"模拟预览没有连接真实服务，登录、安装、授权和配置写入均已关闭。":"用这台电脑上自己的账号登录。自动接单取决于各助手的可用通道，MCP 连接状态单独显示。订阅、命令行及 API 调用可能消耗额度。"),
     block(el("strong","","主讲与讨论"),...primary.map(a=>memberRow(a)),
+      state.collaboration&&line(btn("原生会话",nativeThreads),btn("专家与连接器",openCatalog)),
       !first&&!state.preview&&primary.some(a=>mainActor(a).can_login)&&quickLogins(),
       para("默认双人讨论。输入框下方可切换主讲、轮次和发送对象。")),
     block(el("strong","","其他助手"),...extra.map(a=>memberRow(a)),para("带 ↗ 的成员通过独立入口使用，需手动录入答复。OpenAI 和 DeepSeek 仅在单独选中时调用。")),
@@ -1143,13 +1420,17 @@ function agentSettings(a) {
       para("希望每次打开就接单，可安装并登录 WorkBuddy Code，或使用已授权的本地助理。"),
       para("自动选择时优先使用在线的桌面值班，其次使用已授权的本地助理，最后尝试 WorkBuddy Code。"),
       para("桌面值班需要先确认 MCP 接入。在 WorkBuddy 新对话中说一次“请用 bridgechat_win 的 bridgechat_standby 接收文字任务，按返回的说明在本次值班期间持续接单和交回”。值班有时限，可能需要确认，结束后须重新发起。"),
+      state.collaboration&&btn("专家、专家团与连接器值班说明",()=>standbyHelp(null,()=>agentSettings(a)),"text-link-btn"),
       para("本地助理需要你自己的 OAuth 访问令牌。WorkBuddy Code 需要另行登录并具备相应 CLI 权益。")));
     else if(isApi) body.append(para("仅单独选中该 API 时，才会把本次任务和相关上下文发给服务商，可能产生费用。"));
     else body.append(para("使用这台电脑上已登录的命令行客户端自动处理任务。请自行完成官方登录和授权，能否实际收发以任务回复为准。"));
     const actions=div("connect-controls");actions.id="connectActions";actions.append(connectControls(a));body.append(actions);
     if(!state.preview&&(wb||isApi)) body.append(configureBox(a));
     if(primary.includes(a)) {
-      if(a==="codex") body.append(para("如果未安装 Codex CLI，也可在已连接的 Codex 桌面对话中请助手使用 bridgechat_win 的 bridgechat_standby 持续接单。桌面值班有时限。"));
+      if(a==="codex") {
+        body.append(para("可以在已连接的 Codex 桌面对话中请助手使用 bridgechat_win 的 bridgechat_standby 持续接单。桌面值班有时限。"));
+        if(state.collaboration)body.append(btn("查看桌面值班说明",()=>standbyHelp(null,()=>agentSettings(a)),"text-link-btn"));
+      }
       body.append(btn("桌面与 MCP · "+clientStatus(a),()=>mcpSettings(a),"archive-item"));
     }
   }
@@ -1183,6 +1464,7 @@ function privacy() {
     para("发送时，选定的助手会收到本次文字，以及你引用的内容或本频道同组上次问答的节选。双人模式下双方可见任务和本轮讨论。请勿提交未获许可的敏感信息。"),
     para("群主便签仅保存于本机，不会随任务一起发送。标为结论的消息仍属于频道消息。"),
     btn("知道了",closeModal,"btn-primary"));
+  if(state?.collaboration)body.insertBefore(para("保留会话时，客户端可能继续使用该会话的上下文。桌面值班和本地助理可沿用各自的历史。目录与连接器只读授权由本机各频道共用，开启双端互调后，两端可通过 MCP 检索目录。"),body.lastChild);
 }
 on("btnGuide",guide);on("roomGuardrailBtn",privacy);
 for(const id of ["btnSettings","btnHeaderDir","btnOpenExtApi"]) on(id,settings);
@@ -1202,6 +1484,8 @@ function draw() {
     if(modalKey==="settings") drawSettings();
     if(modalKey==="mcp") drawMcp(modalId);
     if(modalKey==="assistant") drawAgentStatus(modalId);
+    if(modalKey==="native") drawNative();
+    if(modalKey==="catalog") drawCatalog();
   }
 }
 document.querySelector("#activeRoomStatusPill .state-label").id="activeRoomStatusPillLabel";

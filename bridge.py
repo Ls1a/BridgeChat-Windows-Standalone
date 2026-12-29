@@ -88,7 +88,7 @@ def probe(parent: Path):
                              input=messages, capture_output=True, timeout=12, cwd=HERE,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=True)
         replies = [json.loads(line)["result"] for line in run.stdout.splitlines()]
-        if (len(replies[1]["tools"]) != 7 or
+        if (len(replies[1]["tools"]) != 10 or
                 json.loads(replies[2]["content"][0]["text"])["sender_id"] != client):
             raise RuntimeError("身份检查失败")
         body = json.loads(replies[3]["content"][0]["text"])

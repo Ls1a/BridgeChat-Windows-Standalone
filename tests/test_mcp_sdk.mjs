@@ -42,7 +42,7 @@ async function open(role) {
     await client.connect(transport);
     await client.ping();
     assert.equal(client.getServerVersion().name, 'bridgechat-' + role);
-    assert.equal((await client.listTools()).tools.length, 7);
+    assert.equal((await client.listTools()).tools.length, 10);
     assert.equal((await call(client, 'status')).sender_id, role);
     return client;
 }

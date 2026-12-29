@@ -15,6 +15,14 @@
 
 自动讨论需要 [Codex CLI](https://developers.openai.com/codex/noninteractive/) 及 [WorkBuddy Code CLI](https://www.codebuddy.cn/docs/cli/headless) 等可用的接单通道。腾讯提供的 [Windows 原生安装方式](https://www.workbuddy.cn/docs/cli/quickstart) 目前标为 Beta。请自行确认账号、网络和 [使用额度](https://www.workbuddy.cn/docs/workbuddy/Pricing)。普通桌面登录、MCP 已注册或握手都不能证明模型已经接单。客户端调用可能产生费用。
 
+## 2.2 的原生会话与协作
+
+- **原生会话**。默认保留两个命令行客户端的会话，按频道、单聊与双人讨论分开。取得新 Codex 会话编号时，默认通过[官方应用链接](https://developers.openai.com/codex/app/commands/#deep-links)请求在桌面打开一次。侧栏显示以本机客户端为准。在「原生会话」可以关闭自动打开、重新打开或重新开始。切换账号前建议重新开始。只重置关联，不清除任一服务的历史。
+- **WorkBuddy 的两个入口**。想在桌面对话中看到回复，优先在希望接单的那段对话中开启值班，或选用已授权的[本地助理](https://open.workbuddy.cn/docs/openapi)。[本地助理](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Assistant)的远程入口共用记录。普通 [WorkBuddy Code](https://www.codebuddy.cn/docs/cli/cli-reference) 只保证按返回的会话编号请求在命令行续接。「仅原生会话」会阻止退回 WorkBuddy Code 或临时 Codex 对话，仍需在实际客户端核实是否显示。
+- **专家与连接器**。可以手动登记、在 Windows 明确点击扫描本机 CodeBuddy 插件缓存，或导入 [WorkBuddy 专家](https://open.workbuddy.cn/docs/expert) / [专家团](https://open.workbuddy.cn/docs/expert-team)的清单或 ZIP，只解析展示资料。缓存条目可能已停用。本机目录并非完整在线商城。多位专家命中时，Codex 先发言可从至多四名候选中建议一名。若有同名同类型的桌面值班申报，可派给对应 MCP 会话。否则只参考资料或提示缺少通道。要用真正的专家，需在 [WorkBuddy 桌面](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Expert-Center)召唤并声明值班。值班身份由客户端报告，工作台无法读取对话窗口进行核实。
+- **只读申请**。需在 WorkBuddy 里完成[连接器授权](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Connector)，再在工作台逐项允许。选中或在本次问题中点名后，最多向 WorkBuddy 申请使用三项。连接器可能将查询发给相应服务，结果会进入该频道和本轮讨论。权限由原生服务实施，本工作台只限制所发请求，不能保证模型一定调用或核验第三方执行。请仅使用已授予只读权限的账号并核实来源。
+- **双端互调**。在 BridgeChat 发起讨论无需额外开关。若要从两端自己的主会话主动找对方，需本人在「原生会话」开启「双端互调」，默认关闭。开启后，已接入的本机客户端可通过 MCP 检索目录、向对方委派和获取结果。默认共享频道可见任务与回帖，同一时间只接受一次互调，每端每小时最多 12 次，不能继续转交。是否选择工具及是否需额外确认由原生客户端控制。升级后如工具列表未更新，请重启对应客户端。
+
 ## 可用助手
 
 | 助手 | 用法 |
@@ -40,7 +48,7 @@
 
 - 本机数据保存在 `%LOCALAPPDATA%\BridgeChatWin\data`。默认频道允许已接入的本机 MCP 客户端读取。新增独立频道不会通过默认房间的读取工具公开。发送任务时会向所选服务提供问题、引用或同组上次问答节选以及本次讨论前文。不要输入敏感或未获授权的内容。
 - 工作台在修改客户端配置前备份已有文件，保留其他连接。通过「助手」查看与撤销本版的 `bridgechat_win` 接入。命令行登录由原服务管理。可选 API 凭据使用当前 Windows 用户的 DPAPI 保存。
-- 关闭浏览器页面约 10 分钟后服务退出。也可点工作台的「退出」。卸载保留本机消息、配置备份、第三方登录和另行安装的命令行工具。
+- 关闭页面且无任务约 10 分钟后服务退出。也可点工作台的「退出」。卸载保留本机消息、配置备份、第三方登录和另行安装的命令行工具。
 
 ## 验证范围与维护
 

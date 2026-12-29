@@ -99,7 +99,9 @@ class Room:
         self.path = self.root / "room.sqlite3"
         with self._db() as db:
             from duty import DDL
-            db.executescript(_SCHEMA+DDL)
+            from partners import DDL as PARTNERS
+            from peer import DDL as PEER
+            db.executescript(_SCHEMA+DDL+PARTNERS+PEER)
             db.executemany("INSERT OR IGNORE INTO activity(client) VALUES(?)",
                            [(c,) for c in CLIENTS])
 
@@ -248,6 +250,12 @@ class Room:
 
     def tool(self, client, session, name, args):
         writable = os.environ.get("BRIDGECHAT_SUBTURN", "0").strip() in ("", "0")
+        if name=="bridgechat_search":
+            from partners import search
+            return search(self,client,session,**args)
+        if name in ("bridgechat_ask_peer","bridgechat_peer_result"):
+            from peer import tool
+            return tool(self,client,session,name,args)
         if name in ("bridgechat_standby","bridgechat_deliver"):
             if not writable:
                 raise ValueError("子轮次不允许接单。")

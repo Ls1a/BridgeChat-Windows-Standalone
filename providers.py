@@ -266,7 +266,7 @@ class Providers:
             selected[actor]=pair
         return selected
 
-    def call(self,actor,route,prompt,cancel,jid):
+    def call(self,actor,route,prompt,cancel,jid,*,connectors=()):
         if cancel.is_set() or (actor in ("codex","workbuddy") and paused(self.root,actor)):
             raise RuntimeError("接单已暂停。")
         if route=="desktop":
@@ -281,7 +281,7 @@ class Providers:
                 raise RuntimeError("无法使用本机授权，请本人在助手设置重新配置。") from None
             if route=="openapi":
                 from wb_direct import WorkBuddy
-                return WorkBuddy(key).run(prompt,cancel)
+                return WorkBuddy(key).run(prompt,cancel,connectors=connectors) if connectors else WorkBuddy(key).run(prompt,cancel)
             if key in opt.get("model",""):
                 raise RuntimeError("请检查模型名称。")
             return completion(actor,opt["model"],key,prompt,cancel)

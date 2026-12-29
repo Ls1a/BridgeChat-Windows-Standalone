@@ -60,6 +60,11 @@ with tempfile.TemporaryDirectory(dir=tmp,prefix="showcase-") as sandbox:
             return "演示回复 · "+NAMES[actor]+" 已收到“"+text+"”。此处展示接单流程。"
     def make(*a):
         w=desk.Workspace(*a,apps=lambda:set(),launch=lambda *a:None,provider_factory=Example)
+        for kind,name,description,tags in [
+            ("expert","公文审阅","核对通知的对象、时间、地点和措辞。",["通知","写作"]),
+            ("team","会议纪要","梳理议题、决议和待办事项。",["会议","整理"]),
+            ("connector","示例日历","只读演示，不连接任何真实日历。",["日程"])]:
+            w.api("collab",dict(op="add",entry=dict(name=name,kind=kind,description=description,tags=tags)))
         if not params.empty:
             for room in ("材料审阅","会议纪要"):
                 w.api("room",dict(action="new",name=room))

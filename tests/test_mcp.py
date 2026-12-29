@@ -117,7 +117,7 @@ class MCPTests(unittest.TestCase):
         for wire, role in ((w, "workbuddy"), (c, "codex")):
             names = {tool["name"] for tool in wire.rpc("tools/list")["result"]["tools"]}
             self.assertEqual(names, {"bridgechat_" + suffix for suffix in
-                ("status", "read_room", "post", "claim_task", "complete_task", "standby","deliver")})
+                ("status", "read_room", "post", "claim_task", "complete_task", "standby","deliver","search","ask_peer","peer_result")})
             self.assertEqual(wire.tool("status")["sender_id"], role)
             self.assertTrue(self.activity(role)["connected"])
             self.assertGreater(self.activity(role)["last_handshake"], 0)
@@ -178,7 +178,7 @@ class MCPTests(unittest.TestCase):
                  {"jsonrpc": "2.0", "id": "y", "method": "tools/list"}]
         result = w.raw(json.dumps(batch).encode())
         self.assertEqual([r["id"] for r in result], ["x", "y"])
-        self.assertEqual(len(result[-1]["result"]["tools"]), 7)
+        self.assertEqual(len(result[-1]["result"]["tools"]), 10)
 
     def test_task_retry_cancel_and_resume(self):
         c, alt, w = self.wire(), self.wire(), self.wire("workbuddy")

@@ -1,0 +1,396 @@
+"""Local capability directory, grant checks, channel preferences and native receipts."""
+import base64
+import json
+import re
+import secrets
+import time
+import catalog
+import duty
+from room import CLIENTS, paused, _text
+
+DDL = """
+CREATE TABLE IF NOT EXISTS options(room TEXT,field TEXT,value INTEGER,PRIMARY KEY(room,field));
+CREATE TABLE IF NOT EXISTS directory(id TEXT PRIMARY KEY,metadata TEXT,source TEXT,allowed INTEGER);
+CREATE TABLE IF NOT EXISTS plans(job TEXT PRIMARY KEY,origin TEXT,expert TEXT,connectors TEXT);
+CREATE TABLE IF NOT EXISTS choices(job TEXT PRIMARY KEY, candidates TEXT);
+CREATE TABLE IF NOT EXISTS native_threads(room TEXT,actor TEXT,segment TEXT,tool TEXT,scope TEXT,
+    native_id TEXT,stamp REAL,PRIMARY KEY(room,actor,segment));
+CREATE TABLE IF NOT EXISTS reports(job TEXT,actor TEXT,expert TEXT,connectors TEXT,detail TEXT,stamp REAL,
+    PRIMARY KEY(job,actor));
+CREATE TABLE IF NOT EXISTS cutoffs(room TEXT,actor TEXT,stamp REAL,PRIMARY KEY(room,actor));
+"""
+DEFAULTS=dict(keep=True,auto_open=True,native_only=False,match=True,duplex=False)
+GLOBAL=("match","duplex")
+
+
+def settings(db,rid):
+    result=DEFAULTS.copy()
+    for row in db.execute("SELECT field,value FROM options WHERE room IN ('*',?)",(rid,)):
+        result[row[0]]=bool(row[1])
+    return result
+
+
+def listing(db,root):
+    items={r["id"]:dict(json.loads(r["metadata"]),source=r["source"],live=False,allowed=bool(r["allowed"]))
+           for r in db.execute("SELECT * FROM directory ORDER BY rowid DESC")}
+    if not paused(root,"workbuddy"):
+        for offer in duty.offers(db,"workbuddy"):
+            for entry in offer["cards"]:
+                item=items.setdefault(entry["id"],dict(entry,source="桌面值班自报",allowed=False))
+                item["live"]=True
+    return items
+
+
+def search(room,client,sid,query="",limit=5):
+    if type(limit) is not int or not 1<=limit<=12 or not isinstance(query,str) or len(query)>500:
+        raise ValueError("检索文字限 500 字，返回 1 到 12 项。")
+    if query:
+        query=_text(query)
+    with room._db(client) as db:
+        room._pulse(db,client,sid,time.time())
+        opt=settings(db,"local")
+        if not opt["duplex"]:
+            raise ValueError("请由本人在工作台开启双向互调后再检索。")
+        items=listing(db,room.root)
+        visible=[e for e in items.values() if e["kind"]!="connector" or e["allowed"]]
+        cards=[items[r["id"]] for r in catalog.rank(visible,query,limit)]
+        return dict(ok=True,cards=cards,instruction="资料仅供检索。live 表示值班自报。仅允许已授权连接器只读查询，需实际回执核实。")
+
+
+def save(db,entry,source,allow=None):
+    old=db.execute("SELECT * FROM directory WHERE id=?",(entry["id"],)).fetchone()
+    if not old and db.execute("SELECT count(*) FROM directory").fetchone()[0]>=512:
+        raise ValueError("目录已满，请先移除不需要的项目。")
+    if old and allow is None:
+        if source=="本机缓存" and old["source"]!="本机缓存":
+            return
+        allow=bool(old["allowed"]) and entry["name"]==json.loads(old["metadata"])["name"]
+    db.execute("INSERT OR REPLACE INTO directory VALUES(?,?,?,?)",
+               (entry["id"],json.dumps(catalog.clean(entry),ensure_ascii=False),source,int(bool(allow))))
+
+
+def bind(db,root,job,origin,rid,text,expert_id,connector_ids,wb):
+    if (not isinstance(expert_id,str) or not isinstance(connector_ids,list) or len(connector_ids)>3
+        or any(type(v) is not str for v in connector_ids) or len(set(connector_ids))!=len(connector_ids)):
+        raise ValueError("请选一位专家和最多三个不同的连接器。")
+    if not wb and (expert_id or connector_ids):
+        raise ValueError("专家和连接器只能用于有 WorkBuddy 参与的任务。")
+    expert={}
+    chosen=[]
+    if wb:
+        items=listing(db,root)
+        if expert_id:
+            expert=items.get(expert_id)
+            if not expert or expert["kind"]=="connector":
+                raise ValueError("该专家已不在目录中，请刷新后选择。")
+        elif settings(db,rid)["match"]:
+            hits=catalog.rank([c for c in items.values() if c["kind"]!="connector"],text,4)
+            if hits:
+                choices=[items[h["id"]] for h in hits]
+                expert=choices[0]
+                if len(choices)>1:
+                    db.execute("INSERT INTO choices VALUES(?,?)",(job,json.dumps(choices)))
+        if connector_ids:
+            for cid in connector_ids:
+                entry=items.get(cid)
+                if not entry or entry["kind"]!="connector" or not entry["allowed"]:
+                    raise ValueError("请先由本人逐项允许所选连接器。")
+                chosen.append(entry["id"])
+        elif settings(db,rid)["match"] and not origin:
+            # Match only the user's new text. Quotes, catalog dependencies and model output never grant access.
+            for card in items.values():
+                name=card["name"]
+                if (card["kind"]=="connector" and card["allowed"] and len(name)>=2
+                    and re.search(r"(?<![a-zA-Z0-9])"+re.escape(name)+r"(?![a-zA-Z0-9])",text,re.I)
+                    and not re.search(r"不要|无需|不必|别用|禁止|不用|勿|不要用|不使用|不调用|without|do not|don't",text,re.I)):
+                    chosen.append(card["id"])
+            if len(chosen)>3:
+                raise ValueError("命中超过三个连接器，请手动指定。")
+    db.execute("INSERT INTO plans VALUES(?,?,?,?)",(job,origin,json.dumps(expert),json.dumps(chosen)))
+
+
+def segment(job,origin):
+    return "peer-"+job["id"] if origin else ("direct" if job["mode"]=="direct" else "pair")
+
+
+def latest(db,rid,actor):
+    return db.execute("SELECT * FROM native_threads WHERE room=? AND actor=? ORDER BY stamp DESC LIMIT 1",
+                      (rid,actor)).fetchone()
+
+
+def state(db,room,rid):
+    data=settings(db,rid)
+    data.update(cards=list(listing(db,room.root).values()),threads={},recent=[])
+    for a in CLIENTS:
+        t=latest(db,rid,a)
+        if t:
+            labels={"desktop":("桌面值班已回信","在接单的桌面对话查看，工作台没有该会话的打开链接。"),
+                    "openapi":("本地助理已回信","在 WorkBuddy 的本地助理查看。多个入口共用历史。"),
+                    "wbcode":("已记录命令行会话","可在 WorkBuddy Code 命令行续聊，普通桌面会话可能不显示。"),
+                    "codex":("已记录 Codex 会话","可以请求桌面端打开。需同一账号和本机会话目录，无法验证侧栏是否已显示。")}
+            label,detail=labels.get(t["tool"],("已收到回复","本次未记录可续聊的客户端会话。"))
+            if t["segment"].startswith("peer-"):
+                detail="单次互调，不自动续接。"+detail
+        else:
+            label="尚无回执"
+            detail="接单后显示会话来源。"+("可用桌面值班或本地助理。" if a=="workbuddy" else "保留会话后可请求打开 Codex。")
+        data["threads"][a]=dict(label=label,detail=detail,can_open=bool(t and t["native_id"]),can_reset=bool(t))
+    for r in db.execute("SELECT reports.* FROM reports JOIN jobs ON reports.job=jobs.id WHERE jobs.room_id=? "
+                        "ORDER BY reports.stamp DESC LIMIT 6",(rid,)):
+        data["recent"].append(dict(actor=r["actor"],expert=r["expert"],connectors=json.loads(r["connectors"]),detail=r["detail"]))
+    return data
+
+
+def action(studio,p):
+    from turns import channel
+    providers=studio.providers
+    room=studio.room
+    op=p.get("op")
+    actor=p.get("actor")
+    rid=p.get("room_id","local")
+    value=p.get("value")
+    entries=[]
+    if op in ("open","reset") and actor not in CLIENTS:
+        raise ValueError("请选择主助手。")
+    if op in ("scan","import","open") and (not getattr(providers,"enabled",False) or providers.preview):
+        raise ValueError("请在 Windows 正式版操作。")
+    if op=="add":
+        entries=[catalog.clean(p.get("entry"))]
+    elif op=="scan":
+        entries=catalog.discover(providers.manager.home)
+    elif op=="import":
+        try:
+            raw=base64.b64decode(p["data"],validate=True)
+            if len(raw)>4*1024**2:
+                raise ValueError()
+        except (TypeError,ValueError,KeyError):
+            raise ValueError("请选择不超过 4 MiB 的专家包或清单。") from None
+        entries=[catalog.parse_package(raw)]
+    stop=[]
+    detail="已保存。"
+    with room._db() as db:
+        channel(db,rid,True)
+        if op=="open":
+            thread=latest(db,rid,actor)
+            if not thread or not thread["native_id"] or paused(room.root,actor):
+                raise ValueError("当前没有可直接打开的会话，或该助手已暂停。")
+        elif op=="set":
+            field=p.get("field")
+            if not isinstance(field,str) or field not in DEFAULTS or type(value) is not bool:
+                raise ValueError("设置无效。")
+            if field=="duplex" and not value:
+                stop=[r[0] for r in db.execute("SELECT job_id FROM peer_requests JOIN jobs ON job_id=jobs.id "
+                                             "WHERE status IN ('running','queued')")]
+            elif field not in GLOBAL:
+                idle(db,rid)
+            if field=="keep" and not value:
+                db.execute("DELETE FROM native_threads WHERE room=? AND native_id<>''",(rid,))
+                db.execute("INSERT OR REPLACE INTO options VALUES(?,'auto_open',0)",(rid,))
+            if field=="auto_open" and value and not settings(db,rid)["keep"]:
+                raise ValueError("请先开启保留会话。")
+            db.execute("INSERT OR REPLACE INTO options VALUES(?,?,?)",("*" if field in GLOBAL else rid,field,int(value)))
+        elif op=="reset":
+            idle(db,rid)
+            db.execute("DELETE FROM native_threads WHERE room=? AND actor=?",(rid,actor))
+            db.execute("INSERT OR REPLACE INTO cutoffs VALUES(?,?,?)",(rid,actor,time.time()))
+            detail="下次从新上下文开始。客户端原有记录、桌面值班和本地助理共用历史不变。"
+        elif op in ("add","import","scan"):
+            source=dict(add="手动添加",scan="本机缓存",**{"import":"专家清单"})[op]
+            for item in entries:
+                save(db,item,source)
+            detail=f"识别到 {len(entries)} 项。只保存展示资料，未安装插件或开通权限。"
+        elif op in ("allow","remove"):
+            key=p.get("id")
+            entry=listing(db,room.root).get(key) if type(key) is str else None
+            if not entry:
+                raise ValueError("请刷新目录。")
+            if op=="remove":
+                db.execute("DELETE FROM directory WHERE id=?",(key,))
+                detail="已移除本地目录记录。正在值班的项目结束后将不再显示。"
+            elif entry["kind"]=="connector" and type(value) is bool:
+                save(db,entry,entry["source"],value)
+                detail="已允许发送只读请求，仍需 WorkBuddy 本人授权。" if value else "已停止后续请求，已发出的请求无法撤回。"
+            else:
+                raise ValueError("请选择一项连接器。")
+            if entry["kind"]=="connector" and (op=="remove" or not value):
+                stop=[r[0] for r in db.execute("SELECT job,connectors FROM plans JOIN jobs ON jobs.id=job "
+                             "WHERE status IN ('running','queued')") if key in json.loads(r[1])]
+        else:
+            raise ValueError("请选择协作设置。")
+    for jid in stop:
+        try:
+            studio.control("stop",jid)
+        except ValueError:
+            pass
+    if op=="open":
+        try:
+            detail=providers.cli.open_session(thread["tool"],thread["scope"],thread["native_id"])
+        except RuntimeError as e:
+            raise ValueError(str(e)) from None
+    return dict(detail=detail)
+
+
+def idle(db,rid):
+    if db.execute("SELECT 1 FROM jobs WHERE room_id=? AND status IN ('running','queued')",(rid,)).fetchone():
+        raise ValueError("请先停止或等待当前频道的任务完成。")
+
+
+class Routing:
+    """Freeze this turn's selected routes; never silently resubmit through another provider."""
+    def __init__(self,studio,job,routes):
+        self.room=studio.room
+        self.providers=studio.providers
+        self.routes=routes
+        self.job=job
+        self.rid=job["room_id"]
+        self.jid=job["id"]
+        self.sids={}
+        self.live=""
+        with self.room._db() as db:
+            row=db.execute("SELECT * FROM plans WHERE job=?",(self.jid,)).fetchone()
+            self.origin=row["origin"] if row else ""
+            self.expert=json.loads(row["expert"]) if row else {}
+            self.ids=json.loads(row["connectors"]) if row else []
+            choice=db.execute("SELECT candidates FROM choices WHERE job=?",(self.jid,)).fetchone()
+            self.options=json.loads(choice[0]) if choice and job["lead"]=="codex" and job["mode"] in ("relay","discuss") else []
+            self.opt=settings(db,self.rid)
+            self.segment=segment(job,self.origin)
+            self.connectors=self.check(db)
+            if self.options and routes.get("workbuddy",("",))[0]=="desktop":
+                compatible=[o["cards"] for o in duty.offers(db,"workbuddy") if duty.supports(o["cards"],"",self.connectors)]
+                by_id={c["id"] for group in compatible for c in group if c["kind"]!="connector"}
+                if by_id and not any(not any(c["kind"]!="connector" for c in group) for group in compatible):
+                    self.options=[e for e in self.options if e["id"] in by_id]
+                    if self.options:
+                        self.expert=self.options[0]
+            self._resolve(db)
+
+    def check(self,db):
+        if self.origin and (not settings(db,self.rid)["duplex"] or any(paused(self.room.root,c) for c in CLIENTS)):
+            raise RuntimeError("双端互调已暂停。")
+        result=[]
+        for cid in self.ids:
+            entry=db.execute("SELECT metadata FROM directory WHERE id=? AND allowed=1",(cid,)).fetchone()
+            if not entry:
+                raise RuntimeError("连接器权限已撤销，请检查确认后重新发送。")
+            result.append(json.loads(entry[0])["name"])
+        return result
+
+    def _resolve(self,db,actors=CLIENTS):
+        for actor in actors:
+            if actor not in self.routes:
+                continue
+            kind=self.routes[actor][0]
+            offers=duty.offers(db,actor)
+            if actor=="codex" and offers and kind=="codex":
+                self.routes[actor]=("desktop","Codex 桌面值班")
+                kind="desktop"
+            if kind=="desktop":
+                exact=[]
+                if actor=="workbuddy" and self.expert:
+                    exact=[o for o in offers if any(c["id"]==self.expert["id"] for c in o["cards"])]
+                candidates=exact if exact else [o for o in offers if not any(c["kind"]!="connector" for c in o["cards"])]
+                requested=self.connectors if actor=="workbuddy" else []
+                target=next((o for o in candidates if duty.supports(o["cards"],"",requested)),None)
+                if not target:
+                    raise RuntimeError("没有符合条件的桌面值班会话。请在相应对话中确认专家和只读连接器后重新开启值班。")
+                self.sids[actor]=target["sid"]
+                if exact:
+                    self.live=self.expert["name"]
+            if self.opt["native_only"] and kind!="demo":
+                valid=(kind=="desktop" or (actor=="workbuddy" and kind=="openapi") or
+                       (actor=="codex" and kind=="codex" and self.opt["keep"] and getattr(self.providers,"enabled",False)))
+                if not valid:
+                    raise RuntimeError("仅原生会话已开启。请使用桌面值班、WorkBuddy 本地助理或开启 Codex 会话保留。")
+            if actor=="workbuddy" and self.connectors and kind not in ("desktop","openapi","demo"):
+                raise RuntimeError("只读连接器需要 WorkBuddy 桌面值班或已授权的本地助理。当前接单方式不支持。")
+
+    def select_from_reply(self,db,reply,receipt):
+        # The model can select only among metadata matches. It cannot grant, add, or modify tools.
+        if not self.options or receipt["actor"]!="codex":
+            return reply
+        match=re.fullmatch(r"(.*?)\s*\nBC_PICK ([1-4])",reply,re.S)
+        if match and match[1].strip() and int(match[2])<=len(self.options):
+            self.expert=self.options[int(match[2])-1]
+            self.live=""
+            self._resolve(db,("workbuddy",))
+            receipt["detail"]+=" · 建议 "+self.expert["name"]
+            receipt["expert"]=self.expert["name"]
+            reply=match[1].strip()
+        db.execute("UPDATE plans SET expert=? WHERE job=?",(json.dumps(self.expert),self.jid))
+        db.execute("DELETE FROM choices WHERE job=?",(self.jid,))
+        self.options=[]
+        return reply
+
+    def guidance(self,actor):
+        info={}
+        if self.expert:
+            info["专家匹配"]={"名称":self.expert["name"],"展示简介":self.expert["description"],
+                            "方式":"值班自报" if self.live else "只参考公开简介，未召唤原生专家"}
+        if self.options and actor=="codex":
+            info["专家候选"]=[dict(序号=i+1,名称=e["name"],类型=e["kind"],简介=e["description"][:100],值班=e["live"])
+                               for i,e in enumerate(self.options)]
+        if actor=="workbuddy" and self.connectors:
+            info["本人允许尝试的只读连接器"]=self.connectors
+        if self.origin:
+            info["来源"]="另一客户端的一次性委派，禁止继续转派"
+        return info
+
+    def call(self,actor,msg,cancel):
+        route,title=self.routes[actor]
+        requested=self.connectors if actor=="workbuddy" else []
+        scope=native_id=""
+        info={}
+        keep=(actor in CLIENTS and route in ("codex","wbcode") and self.opt["keep"]
+              and getattr(self.providers,"enabled",False))
+        with self.room._db() as db:
+            self.check(db)
+            if keep:
+                t=db.execute("SELECT * FROM native_threads WHERE room=? AND actor=? AND segment=? AND tool=?",
+                             (self.rid,actor,self.segment,route)).fetchone()
+                scope,native_id=(t["scope"],t["native_id"]) if t else (secrets.token_hex(16),"")
+        if cancel.is_set() or (actor in CLIENTS and paused(self.room.root,actor)):
+            raise RuntimeError("接单已暂停。")
+        detail=title
+        if route=="desktop":
+            reply=duty.submit(self.room,actor,msg,cancel,self.jid,sid=self.sids[actor],
+                              expert=self.live if actor=="workbuddy" else "",connectors=requested,receipt=info)
+            detail+="已交回"
+        elif keep:
+            fresh=not native_id
+            reply,native_id=self.providers.cli.run_session(route,msg,cancel,scope,native_id)
+            detail+=" · "+("已取得会话编号" if fresh else "已续接")
+            if fresh and actor=="codex" and self.opt["auto_open"] and not cancel.is_set():
+                try:
+                    self.providers.cli.open_session(route,scope,native_id)
+                    detail+=" · 已请求打开"
+                except Exception:
+                    detail+=" · 打开失败，可手动重试"
+        elif requested and route=="openapi":
+            reply=self.providers.call(actor,route,msg,cancel,self.jid,connectors=requested)
+        else:
+            reply=self.providers.call(actor,route,msg,cancel,self.jid)
+        name=self.expert.get("name","")
+        if name and actor=="workbuddy":
+            detail+=(" · 值班自报 "+name if self.live else " · 参考资料 "+name+"（未召唤）")
+        if requested:
+            used=info.get("used",[])
+            if used:
+                detail+=" · 自报已用 "+"、".join(used)
+            remaining=[c for c in requested if c not in used]
+            if remaining:
+                detail+=" · 未确认使用 "+"、".join(remaining)
+        return reply,dict(actor=actor,route=route,detail=detail,scope=scope,native_id=native_id,
+                          expert=name,requested=requested)
+
+    def record(self,db,r):
+        if r["actor"] not in CLIENTS:
+            return
+        now=time.time()
+        if self.origin:
+            db.execute("DELETE FROM native_threads WHERE room=? AND actor=? AND segment LIKE 'peer-%'",
+                       (self.rid,r["actor"]))
+        db.execute("INSERT OR REPLACE INTO native_threads VALUES(?,?,?,?,?,?,?)",
+                   (self.rid,r["actor"],self.segment,r["route"],r["scope"],r["native_id"],now))
+        db.execute("INSERT OR REPLACE INTO reports VALUES(?,?,?,?,?,?)",
+                   (self.jid,r["actor"],r["expert"],json.dumps(r["requested"]),r["detail"],now))

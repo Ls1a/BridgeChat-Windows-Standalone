@@ -5,12 +5,15 @@ message delivery. Only a completed structured response counts as a reply.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -73,6 +76,9 @@ class CliAgents:
         self.home, self.local, self.roaming, self.root = map(Path, (home, local, roaming, data_dir))
         self.native = native
         self.tools = self.root / "tools"
+        self._session_lock = threading.Lock()
+        self._busy = set()
+        self._consoles = {}
 
     def _paths(self, actor):
         name = _CLIENTS[actor][1]
@@ -201,31 +207,152 @@ class CliAgents:
         return "已打开登录窗口。请本人确认账号与授权，登录完成后关闭窗口，再回来发消息。"
 
     def run(self, actor, prompt: str, cancel: threading.Event, timeout: float = 180) -> str:
-        if cancel.is_set():
-            raise RuntimeError("已停止。")
-        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20_000 or _unsafe(prompt):
-            raise RuntimeError("请检查正文，限 1 至 20000 字，请勿发送凭据或隐藏字符。")
+        """Original single-turn path remains disposable, including when called by previews."""
+        _validate_prompt(prompt, cancel)
         cmd = self._command(actor)
         try:
             temp = self.root / "runs"
             temp.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="turn-", dir=temp) as directory:
-                env = self._env(actor, cmd[0])
-                args, payload = _request(actor, prompt, Path(directory))
-                code, out, err = _execute(cmd + args, directory, env, payload, cancel, timeout)
-            if code:
-                raise _failure(actor, err, out)
-            try:
-                reply = _read_result(actor, out)
-            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-                raise _failure(actor, err, out) from None
-            if not isinstance(reply, str) or not reply.strip():
-                raise _failure(actor, err, out)
-            if len(reply) > 64000 or _unsafe(reply):
-                raise RuntimeError("回复过长、含隐藏字符或疑似凭据，已拦截。请改为简短的纯文字回复。")
-            return reply.strip()
+                return self._exchange(actor, cmd, prompt, cancel, timeout, Path(directory), None)[0]
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             raise RuntimeError("无法安全启动或清理命令行助手，请确认已安装最新版且本地目录可写。") from None
+
+    def _exchange(self, actor, cmd, prompt, cancel, timeout, directory, session_id):
+        env = self._env(actor, cmd[0])
+        args, payload = _request(actor, prompt, directory, session_id=session_id)
+        code, out, err = _execute(cmd + args, directory, env, payload, cancel, timeout)
+        if code:
+            if session_id and re.search(rb"(session|thread|conversation).{0,40}(not found|does not exist|missing)"
+                                        rb"|no (saved )?(session|conversation|thread)", (err + out)[:32768], re.I):
+                raise RuntimeError("原对话未找到，请确认账号与本机历史，或选择新建对话。未自动改用其他会话。")
+            raise _failure(actor, err, out)
+        try:
+            reply = _read_result(actor, out)
+            returned = _response_id(actor, out, session_id) if session_id is not None else ""
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            raise _failure(actor, err, out) from None
+        if not isinstance(reply, str) or not reply.strip():
+            raise _failure(actor, err, out)
+        if len(reply) > 64000 or _unsafe(reply):
+            raise RuntimeError("回复过长、含隐藏字符或疑似凭据，已拦截。请改为简短的纯文字回复。")
+        return reply.strip(), returned
+
+    @contextmanager
+    def _session(self, actor, scope, session_id):
+        """Only ID hashes are recorded here. The host owns the actual IDs and conversation mapping."""
+        if (actor not in ("codex", "wbcode") or not isinstance(scope, str)
+                or not re.fullmatch(r"[0-9a-f]{32}", scope) or not isinstance(session_id, str)
+                or (session_id and not _is_id(session_id))):
+            raise RuntimeError("助手、频道或会话编号无效。")
+        if os.environ.get("BRIDGECHAT_SUBTURN") == "1":
+            raise RuntimeError("本轮禁止再次派单。")
+        key = (actor, scope)
+        with self._session_lock:
+            console = self._consoles.get(key)
+            if console and console.poll() is None:
+                raise RuntimeError("此对话正在 WorkBuddy Code CLI 窗口中使用，请先退出该窗口。")
+            self._consoles.pop(key, None)
+            if key in self._busy:
+                raise RuntimeError("此对话正在处理消息，请稍后重试。")
+            self._busy.add(key)
+        db = None
+        try:
+            base = self.root / "native-chats"
+            directory = base / actor / scope / "workspace"
+            for folder in (base, base / actor, directory.parent, directory):
+                if folder.is_symlink() or folder.is_junction():
+                    raise RuntimeError("会话工作目录不安全，已停止。")
+                if session_id and not folder.is_dir():
+                    raise RuntimeError("此频道的本地会话记录缺失，请新建对话。")
+                folder.mkdir(parents=True, exist_ok=True)
+            owners = base / "owners.db"
+            if owners.is_symlink() or (session_id and not owners.is_file()):
+                raise RuntimeError("未找到本机的会话归属记录，请新建对话。")
+            db = sqlite3.connect(owners, timeout=3)
+            with db:
+                db.execute("CREATE TABLE IF NOT EXISTS owners (actor TEXT, scope TEXT, digest TEXT,"
+                           "PRIMARY KEY(actor,scope), UNIQUE(actor,digest))")
+                row = db.execute("SELECT digest FROM owners WHERE actor=? AND scope=?", key).fetchone()
+            if session_id:
+                if not row or row[0] != _id_hash(session_id):
+                    raise RuntimeError("原会话与当前频道不匹配，已停止。请确认选择的频道。")
+            elif row:
+                raise RuntimeError("此频道已有对话，请使用原会话继续或另行新建。")
+            yield directory, db
+        except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError):
+            raise RuntimeError("无法安全使用此对话，请确认原客户端可用且本地会话目录正常。") from None
+        finally:
+            if db is not None:
+                db.close()
+            with self._session_lock:
+                self._busy.discard(key)
+
+    def run_session(self, actor, prompt, cancel, scope, session_id="", timeout=180):
+        """An empty ID creates a thread. A failed resume is never retried as a new request."""
+        _validate_prompt(prompt, cancel)
+        with self._session(actor, scope, session_id) as (directory, db):
+            cmd = self._command(actor)
+            result, returned = self._exchange(actor, cmd, prompt, cancel, timeout, directory, session_id)
+            if cancel.is_set():
+                raise RuntimeError("已停止。")
+            if not session_id:
+                with db:
+                    db.execute("INSERT INTO owners VALUES (?,?,?)", (actor, scope, _id_hash(returned)))
+            return result, returned
+
+    def open_session(self, actor, scope, session_id):
+        """Called only by the user's explicit 'open conversation' action."""
+        if not session_id:
+            raise RuntimeError("尚未建立可打开的对话。")
+        with self._session(actor, scope, session_id) as (directory, _):
+            if not self.native or os.name != "nt":
+                raise RuntimeError("仅可在本人 Windows 电脑上打开会话。")
+            if actor == "codex":
+                try:
+                    os.startfile("codex://threads/" + session_id)
+                except (OSError, AttributeError):
+                    raise RuntimeError("无法打开本机 Codex 对话链接，请确认已安装桌面版并登录同一账号。") from None
+                return "已请求桌面版打开指定 Codex 对话。若未显示，请确认使用同一本机账号与会话目录。"
+            cmd = self._command(actor)
+            process = subprocess.Popen(cmd + ["--resume", session_id] + _wb_safety(),
+                                       cwd=directory, env=self._env(actor, cmd[0]),
+                                       creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+            with self._session_lock:
+                self._consoles[actor, scope] = process
+            return "已打开 WorkBuddy Code CLI 命令行对话。返回 BridgeChat 续聊前请先退出该窗口。"
+
+
+def _validate_prompt(prompt, cancel):
+    if cancel.is_set():
+        raise RuntimeError("已停止。")
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20_000 or _unsafe(prompt):
+        raise RuntimeError("请检查正文，限 1 至 20000 字，请勿发送凭据或隐藏字符。")
+
+
+def _is_id(value):
+    return (isinstance(value, str)
+            and bool(re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", value))
+            and value.replace("-", "") != "0" * 32)
+
+
+def _id_hash(value):
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def _response_id(actor, raw, expected):
+    if actor == "wbcode":
+        returned = json.loads(raw.decode("utf-8-sig")).get("session_id")
+    else:
+        events = [json.loads(line) for line in raw.decode("utf-8-sig").split("\n") if line.strip()]
+        starts = [e.get("thread_id") for e in events if e["type"] == "thread.started"]
+        returned = starts[0] if len(starts) == 1 else None
+        if (any(e.get("thread_id", returned) != returned for e in events)
+                or sum(e["type"] == "turn.completed" for e in events) != 1):
+            returned = None
+    if not _is_id(returned) or (expected and expected != returned):
+        raise RuntimeError("助手没有返回可核对的原会话编号，已停止。请确认原对话仍可用。")
+    return returned
 
 
 def _unsafe(value):
@@ -358,24 +485,38 @@ def _execute(command, directory, env, payload, cancel, timeout):
     return proc.returncode, bytes(stdout), bytes(stderr)
 
 
-def _request(actor, prompt, directory):
+def _wb_safety():
+    return ["--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
+            "--settings", '{"disableAllHooks":true}']
+
+
+def _request(actor, prompt, directory, *, session_id=None):
     prompt = ("仅依据下文进行一次文字回复。禁止调用工具、读取文件、运行命令或发起其他任务。\n" + prompt)
     payload = prompt.encode("utf-8")
     if actor == "codex":
         # --ignore-user-config skips ordinary MCP servers and local overrides.
-        args = ["exec", "--ephemeral", "--ignore-user-config", "--sandbox", "read-only",
+        args = ["exec", "--ignore-user-config", "--sandbox", "read-only",
                 "--skip-git-repo-check", "--json"]
         for feature in ("shell_tool", "unified_exec", "apps", "multi_agent", "multi_agent_v2",
                         "hooks", "plugin_hooks", "shell_snapshot", "memories", "memory_tool",
                         "plugins", "remote_plugin", "code_mode", "js_repl", "view_image",
                         "image_generation", "remote_control", "agent_message_board"):
             args.extend(["-c", f"features.{feature}=false"])
-        for option in ('web_search="disabled"', "project_doc_max_bytes=0", 'history.persistence="none"'):
+        for option in ('web_search="disabled"', "project_doc_max_bytes=0"):
             args.extend(["-c", option])
+        if session_id is None:
+            args.extend(["--ephemeral", "-c", 'history.persistence="none"'])
+        else:
+            args.extend(["-C", str(directory)])
+            if session_id:
+                args.extend(["resume", session_id])
         args.append("-")
     elif actor == "wbcode":
-        args = ["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
-                "--permission-mode", "dontAsk", "--no-session-persistence", "--settings", '{"disableAllHooks":true}']
+        args = ["-p", "--output-format", "json"] + _wb_safety()
+        if session_id is None:
+            args.append("--no-session-persistence")
+        elif session_id:
+            args.extend(["--resume", session_id])
     elif actor == "antigravity":
         settings = {"agentMode": "", "toolPermission": "strict", "allowNonWorkspaceAccess": False,
                     "permissions": {"deny": ["command(*)", "read_file(*)", "write_file(*)",
