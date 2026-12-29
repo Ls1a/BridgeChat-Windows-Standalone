@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.sqlite*
+*.provider
+*.pem
+*.key
+*.pfx
+*.exe
+*.bak
+*.zip
+*.log
+.env*
+.DS_Store
+tmp/
+build/
+release-private/

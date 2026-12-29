@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta id="themeColorMeta" name="theme-color" content="#ece7df" />
+  <title>BridgeChat · Kinetic Atelier</title>
+  <link rel="icon" type="image/png" sizes="256x256" href="bridgechat_icon.png" />
+  <meta name="referrer" content="no-referrer">
+  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-active-actor="idle">
+  <div class="ambient-stage" aria-hidden="true">
+    <div class="ambient-grid"></div>
+    <div class="ambient-orb orb-agy"></div>
+    <div class="ambient-orb orb-cdx"></div>
+    <div class="ambient-orb orb-cosmic"></div>
+  </div>
+  <div id="app" class="app-shell">
+    <div id="drawerBackdrop" class="drawer-backdrop" aria-hidden="true"></div>
+
+    <aside id="leftSidebar" class="island sidebar left-sidebar" aria-label="协作频道列表">
+      <div class="sidebar-top-zone">
+        <div class="sidebar-header">
+          <div class="brand">
+            <div class="brand-emblem" aria-hidden="true">
+              <img src="bridgechat_icon.png" alt="BridgeChat" />
+            </div>
+            <div class="brand-text">
+              <div class="brand-title">BridgeChat</div>
+              <div class="brand-sub">
+                <span id="connDot" class="status-dot dot-live"></span>
+                <span id="connLabel">KINETIC · 连接中</span>
+              </div>
+            </div>
+          </div>
+          <button id="btnNewRoom" class="icon-btn neo-btn" title="新建协作频道" aria-label="新建协作频道">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="sidebar-search">
+          <svg class="search-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" stroke-linecap="round" />
+          </svg>
+          <input id="roomSearchInput" type="text" placeholder="检索频道名称…" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="sidebar-section-label">
+        <span>CHANNELS · 演播频道</span>
+        <div class="sidebar-label-right">
+          <button id="btnToggleArchived" class="sidebar-mini-toggle" type="button" title="显示或隐藏已归档频道">归档</button>
+          <span id="roomCountBadge" class="section-num">00</span>
+        </div>
+      </div>
+
+      <div id="roomList" class="room-list" role="list"></div>
+
+      <div class="sidebar-footer">
+
+        <button id="expertCenterOpen" class="sidebar-action-btn primary-tint" type="button" title="选择任务的专业视角">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 18 0 9 9 0 1 1-18 0M16 8l-2.5 5.5L8 16l2.5-5.5Z"/></svg>
+          <span>专家中心</span>
+        </button>
+        <button id="btnHistory" class="sidebar-action-btn" type="button" title="查看当前频道任务与回复">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2.6 7.3M3 5v6h5M12 7v5l3 2"/></svg>
+          <span>任务记录</span>
+        </button>
+        <button id="btnOpenExtApi" class="agent-roster-strip" type="button" title="助手与设置" aria-label="助手与设置">
+          <span class="mini-avatar-img wb-mark">W</span>
+          <img class="mini-avatar-img" src="avatar_codex.jpg" alt="Codex" />
+          <img class="mini-avatar-img" src="avatar_antigravity.jpg" alt="Antigravity" />
+          <img class="mini-avatar-img" src="avatar_grok.jpg" alt="Grok" />
+          <img class="mini-avatar-img" src="avatar_grokbot.jpg" alt="Grok Bot" />
+          <img class="mini-avatar-img" src="avatar_muse.jpg" alt="Meta Muse" />
+          <img class="mini-avatar-img" src="avatar_chatgpt_web.jpg" alt="ChatGPT 网页" />
+          <span class="roster-hint">助手与设置 →</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="island chat-main">
+      <header class="chat-header">
+        <div class="header-left">
+          <button id="btnToggleLeft" class="icon-btn" title="展开/收起频道列表" aria-label="展开或收起频道列表">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="3" />
+              <line x1="9" y1="4" x2="9" y2="20" />
+            </svg>
+          </button>
+
+          <div class="room-header-info">
+            <div class="room-title-row">
+              <h1 id="activeRoomTitle" class="room-title">加载中…</h1>
+              <span id="activeRoomStatusPill" class="state-indicator idle">
+                <span class="state-dot"></span>
+                <span class="state-label">待命</span>
+              </span>
+              <div class="popover-anchor v3-guardrail-anchor">
+                <button id="roomGuardrailBtn" class="room-guardrail-pill local" type="button" title="查看频道可见范围">
+                  <svg class="guardrail-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  <span id="roomGuardrailText">本地工作群</span>
+                </button>
+              </div>
+            </div>
+            <div class="room-meta-row">
+
+              <button id="btnHeaderDir" class="meta-dir-btn mono" type="button" title="设置自动接单">
+                <span id="activeRoomDir">Codex × WorkBuddy</span>
+              </button>
+              <span class="meta-sep">·</span>
+              <span id="activeRoomSandbox" class="meta-text mono"></span>
+            </div>
+          </div>
+        </div>
+
+        <div id="signalBridge" class="signal-bridge" title="WorkBuddy ↔ Codex">
+          <span class="bridge-node node-agy"><span class="wb-mark">W</span></span>
+          <svg class="bridge-wave" viewBox="0 0 88 22" width="88" height="22" fill="none" aria-hidden="true">
+            <path class="wave-track" d="M2 11 C 18 3, 30 19, 44 11 C 58 3, 70 19, 86 11" />
+            <path class="wave-pulse" d="M2 11 C 18 3, 30 19, 44 11 C 58 3, 70 19, 86 11" />
+          </svg>
+          <span class="bridge-node node-cdx"><img src="avatar_codex.jpg" alt="Codex" /></span>
+        </div>
+
+        <div class="header-actions">
+
+          <button id="btnSettings" class="header-action-btn ghost" title="管理助手与自动接单" aria-label="管理连接">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v3"/></svg>
+            <span class="btn-label">助手</span>
+          </button>
+          <button id="btnHandoff" class="header-action-btn ghost" title="生成当前频道交接单">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="9" y1="13" x2="15" y2="13" />
+              <line x1="9" y1="17" x2="13" y2="17" />
+            </svg>
+            <span class="btn-label">交接</span>
+          </button>
+
+          <span class="header-divider" aria-hidden="true"></span>
+          <button id="btnRoomSearchToggle" class="icon-btn" title="群内搜索与按成员筛选 (Ctrl+F)" aria-label="群内搜索">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+          </button>
+
+          <button id="btnExportMd" class="icon-btn" title="导出已加载的频道消息为 Markdown" aria-label="导出 Markdown">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+              <polyline points="8 11 12 15 16 11" />
+              <line x1="12" y1="15" x2="12" y2="4" />
+            </svg>
+          </button>
+
+          <button id="btnThemeToggle" class="icon-btn" title="切换日光陶瓷 / 暗夜星轨主题" aria-label="切换主题">
+            <svg id="iconMoon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <svg id="iconSun" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+          </button>
+
+
+          <button id="btnGuide" class="icon-btn" title="使用说明" aria-label="使用说明">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3v.1"/></svg>
+          </button>
+          <button id="btnQuit" class="icon-btn" title="退出工作台" aria-label="退出">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v9m-6-6a9 9 0 1 0 12 0"/></svg>
+          </button>
+          <button id="btnToggleRight" class="icon-btn active" title="展开/收起仪表盘" aria-label="展开或收起仪表盘">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="3" />
+              <line x1="15" y1="4" x2="15" y2="20" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="offline" role="alert" hidden></div>
+      <div id="previewNotice" hidden>本机模拟预览 · 所有回复均为示例，不使用真实账号</div>
+      <div id="updateNotice" role="status" hidden>
+        <span id="updateMessage"></span><button type="button" class="keycap-pill" id="updateAction"></button>
+      </div>
+      <div id="inRoomSearchBar" class="v3-search-bar hidden" role="search" aria-label="群内消息搜索">
+        <input id="inRoomSearchInput" type="text" placeholder="搜索本频道消息正文或发送者…" autocomplete="off" />
+        <select id="inRoomSearchSender" class="keycap-select" aria-label="按成员筛选">
+          <option value="">全部成员</option>
+          <option value="user">用户</option>
+        </select>
+        <span id="inRoomSearchCount" class="v3-search-count"></span>
+        <button id="btnCloseInRoomSearch" class="icon-btn tiny" type="button" aria-label="关闭搜索">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="chat-stage-wrap">
+        <section id="messageStream" class="message-stream" aria-live="polite"></section>
+
+        <button id="btnBackToBottom" class="v3-back-bottom hidden" type="button" aria-label="回到底部">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          <span id="backToBottomLabel">回到底部</span>
+        </button>
+      </div>
+      <div id="liveStatusBar" class="live-status-bar hidden" role="status">
+        <div class="live-status-left">
+          <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <div class="live-status-text">
+            <span id="liveStatusActor" class="live-actor">Codex</span>
+            <span class="live-sep">·</span>
+            <span id="liveStatusDetail" class="live-detail">正在准备执行…</span>
+          </div>
+        </div>
+        <div class="live-status-right">
+          <span id="liveStatusTimer" class="live-timer">00:00</span>
+          <button id="btnStopTask" class="stop-task-btn" title="请求停止当前任务">
+            <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor">
+              <rect x="4" y="4" width="16" height="16" rx="2" />
+            </svg>
+            <span>停止</span>
+          </button>
+        </div>
+      </div>
+
+      <footer class="composer-wrap">
+        <div class="composer-anchor">
+          <div id="mentionMenu" class="slash-menu v3-mention-menu hidden" role="listbox" aria-label="选择要发送的助手">
+            <div class="slash-menu-head">
+              <span>MENTION · 选择成员</span>
+              <kbd class="kbd-chip">↑↓ ↵</kbd>
+            </div>
+            <div id="mentionMenuList" class="slash-menu-list"></div>
+          </div>
+
+          <div id="composerCard" class="composer-card">
+            <div id="replyQuoteBar" class="reply-quote-bar hidden">
+              <div class="reply-quote-content">
+                <span class="quote-bar-mark"></span>
+                <span id="replyQuoteSender" class="quote-sender"></span>
+                <span id="replyQuoteSnippet" class="quote-snippet"></span>
+              </div>
+              <button id="btnCancelReply" class="icon-btn tiny" title="取消引用" aria-label="取消引用">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="composer-input-row">
+
+              <button type="button" id="attachMedia" title="插入本机 TXT 或 Markdown 文字，发送前可编辑" aria-label="插入文本">＋</button>
+              <input type="file" id="mediaFile" hidden accept=".txt,.md,text/plain,text/markdown">
+              <textarea id="composerInput" maxlength="4000" aria-label="消息文本" rows="1" spellcheck="false" placeholder="给 Codex 和 WorkBuddy 发消息…"></textarea>
+              <button id="btnSendMsg" class="send-btn" title="发送消息 (Enter)" aria-label="发送消息">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="19" x2="12" y2="5" />
+                  <polyline points="5 12 12 5 19 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="composer-toolbar">
+              <div class="target-switcher" role="tablist" aria-label="发送对象">
+                <button id="targetCodex" class="target-tab active-codex" role="tab" aria-selected="true" data-target="codex">
+                  <span class="target-dot codex"></span>
+                  <span>@Codex</span>
+                </button>
+                <button id="targetWorkBuddy" class="target-tab" role="tab" aria-selected="false" data-target="workbuddy">
+                  <span class="target-dot agy"></span>
+                  <span>@WorkBuddy</span>
+                </button>
+
+                <button id="targetRelay" class="target-tab" role="tab" aria-selected="false" data-target="relay" title="第一位起草，第二位复核并交付">
+                  <span class="target-dot relay"></span><span>双人接力</span>
+                </button>
+                <button id="targetDiscuss" class="target-tab" role="tab" aria-selected="false" data-target="discuss" title="Codex 与 WorkBuddy 交替讨论，首位发言者汇总">
+                  <span class="target-dot discuss"></span><span>双人讨论</span>
+                </button>
+                <span id="apiTargetTabs" class="api-target-tabs"></span>
+              </div>
+              <div class="exec-controls" id="agentExecControls"></div>
+              <span id="counter" class="mono"></span>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </main>
+
+    <aside id="rightSidebar" class="island sidebar right-sidebar" aria-label="协作仪表盘">
+      <div class="right-tabs" role="tablist">
+        <button class="right-tab active" data-tab="overview" role="tab" aria-selected="true">
+          <span>演播仪表盘</span>
+        </button>
+        <button class="right-tab" data-tab="decisions" role="tab" aria-selected="false">
+          <span>结论与便签</span>
+          <span id="decisionTabCount" class="tab-num">0</span>
+        </button>
+      </div>
+
+      <div id="tabOverview" class="right-tab-panel">
+        <section class="bento-block">
+          <div class="inspector-head">
+            <span class="inspector-kicker">AGENT DIALS · 双助手控制</span>
+            <span id="memberCountBadge" class="section-num">03+</span>
+          </div>
+          <div id="agentDialGrid" class="agent-dial-grid"></div>
+          <div id="detailMembers" class="extra-member-list"></div>
+        </section>
+
+        <section class="bento-block">
+          <div class="inspector-head">
+            <span class="inspector-kicker">TASKS · 任务进度</span>
+            <button id="showAllJobs" class="text-link-btn" type="button">全部任务</button>
+          </div>
+          <div id="activeJobs" class="file-change-list"></div>
+        </section>
+        <section class="bento-block telemetry-card">
+          <div class="inspector-head">
+            <span class="inspector-kicker">TELEMETRY · 线程遥测</span>
+            <button id="btnSideHandoff" class="text-link-btn" type="button">生成交接单</button>
+          </div>
+          <div class="kv-list">
+            <div id="telemetry"></div>
+          </div>
+        </section>
+      </div>
+
+      <div id="tabDecisions" class="right-tab-panel hidden">
+        <section class="bento-block">
+          <div class="inspector-head">
+            <span class="inspector-kicker">SEALED DECISIONS · 已拍板结论</span>
+            <span id="pinnedDecisionCount" class="section-num brass">00</span>
+          </div>
+          <p class="panel-hint">点击消息旁的「标为结论」保存在这里。点击结论可回到对应消息。</p>
+          <div id="decisionList" class="archive-list"></div>
+        </section>
+
+        <section class="bento-block">
+          <div class="inspector-head">
+            <span class="inspector-kicker">OWNER NOTES · 群主备忘便签</span>
+            <span id="ownerNoteCount" class="section-num vermilion">00</span>
+          </div>
+          <p class="panel-hint">便签只保存在本机，不会发给助手。</p>
+          <div id="ownerNoteList" class="archive-list"></div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <dialog class="modal-card studio-modal" id="panel" aria-labelledby="panelTitle">
+    <header class="modal-hero-header compact">
+      <div>
+        <div class="popover-kicker" id="panelCategory">BRIDGECHAT · STUDIO</div>
+        <h2 id="panelTitle"></h2>
+      </div>
+      <button class="icon-btn" aria-label="关闭" id="panelClose">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div class="studio-modal-body" id="panelBody"></div>
+    <div class="toast" id="panelToast" hidden role="status"></div>
+  </dialog>
+  <div class="toast-stack"><div class="toast" id="toast" role="status" hidden></div></div>
+  <div class="island" id="ended" hidden><img src="bridgechat_icon.png" width="62" height="62" alt=""><h2>工作台已退出</h2><p>可以关闭此页。下次从桌面打开 BridgeChat Windows。</p></div>
+</body>
+</html>
