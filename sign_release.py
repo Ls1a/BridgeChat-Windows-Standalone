@@ -39,6 +39,37 @@ def sign(key: Path, manifest: Path) -> Path:
     return target
 
 
+def sign_windows(manifest: Path) -> Path:
+    """The publisher signs only release metadata. Private key material stays in Windows."""
+    import base64
+    import shutil
+    if os.name != "nt" or manifest.name != "manifest.json" or manifest.is_symlink():
+        raise ValueError("需要 Windows 发布机和正式更新清单。")
+    raw = manifest.read_bytes()
+    if not 0 < len(raw) <= 32768:
+        raise ValueError("发布清单大小异常。")
+    helper = Path(__file__).resolve().with_name("publisher.ps1")
+    exe = shutil.which("pwsh.exe")
+    if not exe:
+        raise ValueError("发布需要 PowerShell 7。")
+    proc = subprocess.run([exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                           str(helper), "Manifest"], input=raw, capture_output=True, timeout=30)
+    if proc.returncode:
+        raise ValueError("无法通过当前 Windows 账户的 BridgeChat 发布密钥签名。")
+    signature = base64.b64decode(proc.stdout.strip(), validate=True)
+    if not verify(raw,signature) or manifest.read_bytes()!=raw:
+        raise ValueError("发布签名不匹配，未写入。")
+    target = manifest.with_suffix(".sig")
+    with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as handle:
+        tmp = Path(handle.name)
+        handle.write(signature)
+    try:
+        os.replace(tmp,target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target
+
+
 def main():
     parser = argparse.ArgumentParser(description="对 BridgeChat Windows 更新清单签名并核验。")
     parser.add_argument("key", type=Path, help="独立保存的 RSA 发布私钥")

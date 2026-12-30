@@ -87,6 +87,18 @@ class TestFeed(unittest.TestCase):
         self.assertEqual(set(headers), allowed)
         self.assertNotIn(PRIVATE, repr(headers))
 
+    def test_head_hint_never_follows_a_redirect(self):
+        base="https://github.com/"+REPO+"/releases/tag/"
+        self.plan(response(302,headers={"Location":base+"v2.4.0"}))
+        self.assertEqual(self.feed.latest_tag(),"v2.4.0")
+        self.assertEqual(self.transport.call_args.args[0],"github.com")
+        self.assertEqual(self.connections[0].request.call_args.args,("HEAD","/"+REPO+"/releases/latest"))
+        for bad in ("https://other.invalid/v2.4.0",base+"v2.4.0?a",base+"v2.4.0-beta",base+"v02.4.1"):
+            self.plan(response(302,headers={"Location":bad}))
+            with self.assertRaises(RuntimeError):
+                self.feed.latest_tag()
+            self.assertEqual(self.transport.call_count,1)
+
     def test_public_formal_latest_only(self):
         self.assertEqual(feed.REPO, REPO)
         self.plan(response(data=release()))

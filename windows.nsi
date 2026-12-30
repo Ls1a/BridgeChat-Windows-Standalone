@@ -184,11 +184,25 @@ Section "BridgeChat"
   DetailPrint "正在准备独立运行环境…"
   File /r "bundle\*.*"
   DetailPrint "正在自检和安装，首次运行将为当前用户配置两个助手…"
+  StrCpy $4 "install"
+  ${If} ${Silent}
+  ${AndIf} $Existing == 1
+    ${GetParameters} $2
+    ClearErrors
+    ${GetOptions} $2 "/BRIDGEUPDATE" $3
+    ${IfNot} ${Errors}
+      StrCpy $4 "update"
+    ${EndIf}
+  ${EndIf}
   ClearErrors
-  ExecWait '"$PLUGINSDIR\bundle\runtime\pythonw.exe" -I -B -X utf8 "$PLUGINSDIR\bundle\app\setup.py" install "$INSTDIR"' $0
+  ExecWait '"$PLUGINSDIR\bundle\runtime\pythonw.exe" -I -B -X utf8 "$PLUGINSDIR\bundle\app\setup.py" $4 "$INSTDIR"' $0
   ${If} ${Errors}
   ${OrIf} $0 != 0
-    ${If} $0 != 2
+    ${If} $0 == 3
+    ${AndIf} $4 == "update"
+      SetOutPath "$INSTDIR"
+      Exec '"${PY}" ${ARGS}'
+    ${ElseIf} $0 != 2
       MessageBox MB_ICONSTOP|MB_OK "无法启动安装环境。请检查系统版本、磁盘空间和单位软件安装策略。" /SD IDOK
     ${EndIf}
     SetErrorLevel 5

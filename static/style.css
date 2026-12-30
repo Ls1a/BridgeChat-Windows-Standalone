@@ -5772,6 +5772,7 @@ button:focus-visible,.room-quick-btn:focus { outline:2px solid var(--cdx-ink); o
 #quickLogins .btn-secondary {flex:1 1 auto;}
 
 
+#updateAction {flex:none; min-height:30px; padding:5px 14px; font-size:13px; font-weight:600; border-radius:8px;}
 #updateNotice {flex-shrink:0; display:flex; align-items:center; justify-content:center; gap:10px; border-bottom:1px solid var(--cdx-line); background:var(--cdx-wash); color:var(--cdx-ink);padding:6px 12px; font-size:12px;line-height:1.5;}
 #versionControls {gap:8px; padding:12px;}
 #versionControls .explain {font-size:12px; line-height:1.55;}

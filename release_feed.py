@@ -112,7 +112,8 @@ def _content(response, limit, deadline):
 def _fetch(path, asset, limit, deadline):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()
-    host = _API
+    probe = asset is None
+    host = "github.com" if probe else _API
     for hop in range(2):
         headers = {"User-Agent": "BridgeChat-Windows-Standalone",
                    "Accept": "application/octet-stream" if asset else "application/vnd.github+json",
@@ -122,8 +123,18 @@ def _fetch(path, asset, limit, deadline):
         connection = http.client.HTTPSConnection(host, timeout=min(20, _left(deadline)), context=context)
         connection.set_debuglevel(0)
         try:
-            connection.request("GET", path, headers=headers)
+            if probe:
+                headers.update({"Accept":"text/html","Cache-Control":"no-cache"})
+            connection.request("HEAD" if probe else "GET", path, headers=headers)
             res = connection.getresponse()
+            if probe:
+                prefix = f"https://github.com/{REPO}/releases/tag/"
+                location = res.getheader("Location") or ""
+                if res.status == 429:
+                    raise _Issue(_RATE)
+                if res.status != 302 or not location.startswith(prefix) or not _TAG.fullmatch(location[len(prefix):]):
+                    raise _Issue(_REDIRECT)
+                return location[len(prefix):].encode("ascii")
             if res.status == 200:
                 return _content(res, limit, deadline)
             if res.status == 302 and asset and hop == 0:
@@ -174,6 +185,10 @@ def _request(path, asset, limit, timeout):
 
 
 class Feed:
+    def latest_tag(self):
+        """Only a hint. Fetch release metadata and verify a signed manifest before installing."""
+        return _request(f"/{REPO}/releases/latest", None, 0, _INFO_TIME).decode("ascii")
+
     def latest(self):
         return _release(_request(_BASE + "latest", False, _METADATA_LIMIT, _INFO_TIME))
 

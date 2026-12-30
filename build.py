@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from edition import VERSION,EXE,STATIC,PY_FILES,RUNTIME_SHA
+from edition import VERSION,EXE,STATIC,PY_FILES,RUNTIME_SHA,NATIVE_SHA
 
 ROOT = Path(__file__).resolve().parent
 DIST = "python-3.14.11-embed-amd64.zip"
@@ -52,7 +52,17 @@ def desktop(app):
                     "/out:BuddyLink.exe",str(ROOT/"BuddyLink.cs")],cwd=app,check=True)
 
 
+def check_native():
+    # Include desktop, embedded dependencies and installation logic in the live-update boundary.
+    digest=hashlib.sha256()
+    for source in ["Desktop.cs","BuddyLink.cs","InteropBuilder.cs","windows.nsi","build.py"]:
+        digest.update((ROOT/source).read_bytes())
+    if digest.hexdigest()!=NATIVE_SHA:
+        raise RuntimeError("Native inputs changed. Set edition.NATIVE_SHA to "+digest.hexdigest())
+
+
 def prepare(build, archive, license):
+    check_native()
     if sha(archive) != SHA256:
         raise RuntimeError("Runtime checksum mismatch")
     bundle = build / "bundle"

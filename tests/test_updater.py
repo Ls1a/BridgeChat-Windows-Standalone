@@ -371,6 +371,32 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse(upgraded.marker.exists())
             self.assertEqual(upgraded.version, NEXT)
 
+    def test_minute_hint_and_manual_fallback(self):
+        self.assertEqual(u.PERIOD,60)
+        with patch.object(FixtureFeed,"latest_tag",return_value="v"+BASE,create=True):
+            self.m.tick()
+            self.finish("current")
+            self.assertEqual(self.feed.checks,0)
+            self.check()
+            self.assertEqual(self.feed.checks,1)
+
+    def test_recovery_and_desktop_pair_lock(self):
+        self.desk.pairs=SimpleNamespace(lock=threading.Lock())
+        self.check()
+        with self.desk.pairs.lock:
+            self.m.tick()
+            self.assertEqual(self.m.status,"waiting")
+        self.m.tick()
+        self.assertEqual(self.m.version,NEXT)
+        self.feed.publish("2.0.2")
+        self.check()
+        self.m.tick()
+        self.m.cache.write_bytes(b"corrupt")
+        recovered=self.reopen()
+        self.assertEqual(recovered.version,NEXT)
+        self.assertEqual(recovered.status,"error")
+        self.assertEqual(self.reopen().assets,self.feed.assets)
+
     def test_no_downgrade_including_live_ui_revision(self):
         for older in ("1.99.99", BASE):
             self.feed.publish(older, full=True)

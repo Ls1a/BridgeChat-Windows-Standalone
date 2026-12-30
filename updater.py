@@ -14,7 +14,7 @@ from edition import STATIC, VERSION, EXE, UI, fingerprint
 from release_feed import Feed, REPO
 from signature import verify
 
-PERIOD=6*3600
+PERIOD=60
 LIMITS={UI:8<<20,EXE:128<<20}
 BAD="更新签名或文件校验未通过，已保留当前版本。"
 
@@ -90,6 +90,7 @@ class Updater:
         self.check_flag=self.folder/"checks-off"
         self.auto_flag=self.folder/"install-off"
         self.cache=self.folder/"interface.bundle"
+        self.previous=self.folder/"interface.previous"
         self.marker=self.folder/"restarting"
         self.lock=threading.RLock()
         self.assets={}
@@ -129,12 +130,22 @@ class Updater:
                 self.next=time.monotonic()+PERIOD
         if not self.cache.is_file():
             return
-        if self.cache.stat().st_size>12<<20:
+        try:
+            self.restore_ui(self.cache)
+        except Exception:
+            self.restore_ui(self.previous)
+            if not self.assets:
+                raise RuntimeError(BAD)
+            atomic(self.cache,self.previous.read_bytes())
+            self.status,self.detail="error","界面缓存校验失败，已恢复上一个可用界面。"
+
+    def restore_ui(self,path):
+        if path.stat().st_size>12<<20:
             raise RuntimeError(BAD)
-        raw,sig,data=[base64.b64decode(s,validate=True) for s in json.loads(self.cache.read_bytes())]
+        raw,sig,data=[base64.b64decode(s,validate=True) for s in json.loads(path.read_bytes())]
         obj=inspect_manifest(raw,sig)
         if version(obj["version"])<=version(VERSION) or obj["backend"]!=fingerprint():
-            self.cache.unlink()
+            path.unlink()
             return
         self.assets=load_ui(data,obj["files"][UI])
         self.version=obj["version"]
@@ -145,7 +156,8 @@ class Updater:
                         enabled=self.enabled,automatic=self.automatic,status=self.status,kind=self.kind,detail=self.detail)
 
     def busy(self):
-        if self.desk.providers.downloads or self.desk.check_lock.locked():
+        pair=getattr(self.desk,"pairs",None)
+        if self.desk.providers.downloads or self.desk.check_lock.locked() or (pair and pair.lock.locked()):
             return True
         with self.desk.room._db() as db:
             return bool(db.execute("SELECT 1 FROM jobs WHERE status IN ('running','queued') LIMIT 1").fetchone())
@@ -168,7 +180,16 @@ class Updater:
 
     def fetch(self,seq):
         try:
-            rel=self.feed.latest()
+            # A lightweight HEAD avoids spending anonymous API quota on unchanged releases.
+            hint=None
+            if not self.manual and hasattr(type(self.feed),"latest_tag"):
+                hint=self.feed.latest_tag()
+            if hint and version(hint[1:])<=version(self.version):
+                rel={"tag":hint}
+            else:
+                rel=self.feed.latest()
+                if hint and hint!=rel["tag"]:
+                    raise RuntimeError("GitHub 正在同步新版，请稍后重试。")
             tag=rel["tag"]
             if not tag.startswith("v"):
                 raise RuntimeError(BAD)
@@ -206,6 +227,7 @@ class Updater:
             with self.lock:
                 if self.valid(seq):
                     self.status="error"
+                    self.next=time.monotonic()+5*PERIOD
                     self.detail=str(exc) if isinstance(exc,RuntimeError) else "暂时无法取得完整更新，已保留当前版本。"
 
     def apply(self,auto):
@@ -227,6 +249,8 @@ class Updater:
                     raise RuntimeError(BAD)
                 files=load_ui(data,obj["files"][UI])
                 payload=json.dumps([base64.b64encode(s).decode() for s in self.pending]).encode()
+                if self.assets and self.cache.is_file() and self.cache.stat().st_size<=12<<20:
+                    atomic(self.previous,self.cache.read_bytes())
                 atomic(self.cache,payload)
                 self.assets=files
                 self.version=self.latest
@@ -247,6 +271,7 @@ class Updater:
         except Exception:
             self.marker.unlink(missing_ok=True)
             self.status="error"
+            self.next=float("inf")
             self.detail="更新应用失败，请检查磁盘空间或从 GitHub 下载完整安装包。"
             raise ValueError(self.detail) from None
 
@@ -286,6 +311,7 @@ class Updater:
                 if self.installer.poll() is not None:
                     self.status,self.detail="error","安装程序已退出，请检查应用安装策略并手动更新。"
                     self.blocked=False
+                    self.next=float("inf")
                     self.marker.unlink(missing_ok=True)
                 return
             if self.status=="waiting" and not self.busy():

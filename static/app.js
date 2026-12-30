@@ -1627,6 +1627,9 @@ async function updateRequest(action) {
   } else if(panel.open&&modalKey==="settings") drawSettings();
   try{
     const response=await api("update",{action},60000);
+    if(apply&&u.kind==="ui"&&response.status==="updated") {
+      return reloadUI();
+    }
     if(response.detail&&!restartPending) toast(response.detail);
   } catch(e){
     restartView(false);toast(e.message);
@@ -1640,18 +1643,9 @@ function manualUpdate() {
   if(!u||u.status!=="ready"||state.preview) return;
   const reason=blockedUpdate()||(u.kind==="full"&&otherTabBusy());
   if(reason) return toast(reason);
-  const full=u.kind==="full";
-  confirmAction("安装 "+updateKind(u)+" "+u.latest+"？",
-    full?"安装后工作台将自动重启。请先保存其他窗口的草稿并等待所有任务完成。":"安装后将重新载入界面，不会重启工作台服务。",
-    full?"安装并重启":"安装并刷新",()=>{
-      if(state.update?.status!=="ready"||versionKey(state.update)!==versionKey(u)) {
-        settings();toast("版本状态已变化，请重新检查。");return;
-      }
-      const blocked=blockedUpdate()||(full&&otherTabBusy());
-      if(blocked) return toast(blocked);
-      updateRequest("apply");
-    },settings);
+  if(!updateAction&&!restartPending) updateRequest("apply");
 }
+const updateButton=u=>u.kind==="ui"?"立即刷新":"更新并重启";
 function updateControls() {
   const u=state.update;
   const box=block();box.id="versionControls";
@@ -1676,9 +1670,9 @@ function updateControls() {
     toggle("自动安装",u.automatic,u.automatic?"auto_off":"auto_on"),releases);
   box.append(line(title,span("compose-info",(updateLabels[u.status]||"")+(u.latest&&u.latest!==u.version?" · "+u.latest:""))),options);
   if(u.detail) box.append(para(u.detail));
-  box.append(para("自动更新需同时开启检查和安装，仅接受通过签名验证的正式版。界面热更新会等你编辑完再刷新，完整更新会在空闲 1 分钟后安装并重启。"));
+  box.append(para("每分钟检查正式版，下载后自动验签。点「更新并重启」立即升级。开启自动安装后，界面会在编辑结束后刷新，完整更新会在前台空闲 1 分钟后重启。"));
   if(u.status==="ready") {
-    const apply=btn(u.kind==="ui"?"安装界面更新":"安装完整更新",manualUpdate,"btn-primary");
+    const apply=btn(updateButton(u),manualUpdate,"btn-primary");
     apply.disabled=busy;
     box.append(line(apply,span("compose-info",u.latest)));
   }
@@ -1710,8 +1704,8 @@ function drawUpdate() {
        !blockedUpdate()&&idleForUpdate()&&Date.now()>otherTabOpenUntil){
       updateRequest("auto_apply");return;
     }
-    const detail=automatic?(u.kind==="full"?" · 空闲后安装并重启":" · 空闲后热加载"):"";
-    updateNotice(updateKind(u)+" "+u.latest+" 已就绪"+detail,"更新设置",settings);
+    const detail=automatic?(u.kind==="full"?" · 前台空闲 1 分钟后自动重启":" · 空闲后热加载"):"";
+    updateNotice("新版本 "+u.latest+" 已就绪"+detail,updateButton(u),manualUpdate);
   } else if(["applying","waiting"].includes(u.status)) updateNotice(u.detail||updateLabels[u.status],"更新设置",settings);
   else if(u.status==="error"&&u.latest) updateNotice("更新未完成，当前版本仍可使用。","查看详情",settings);
   else updateNotice();
