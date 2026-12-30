@@ -124,18 +124,19 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
         <li>
           <span class="number" aria-hidden="true">01</span>
           <div><h3>登录两位助手</h3>
-          <p>新电脑会自动配置首个频道。在 <strong>Codex</strong>（可能显示为 ChatGPT）和 <strong>WorkBuddy</strong> 窗口分别登录。未弹出窗口时，在「双人设置」点对应登录按钮。已有频道如未配置，点「一键配置双人讨论」。</p></div>
+          <p>新电脑会自动配置首个频道。在 <strong>Codex</strong>（可能显示为 ChatGPT）和 <strong>WorkBuddy</strong> 窗口分别登录。未弹出窗口时，在「双人设置」点「打开 ChatGPT」和「打开 WorkBuddy」。已有频道如未配置，点「一键配置双人讨论」。</p></div>
         </li>
         <li>
           <span class="number" aria-hidden="true">02</span>
-          <div><h3>点「一键开启值班」</h3>
+          <div><h3>点「开启双方值班」</h3>
           <p>先保存 WorkBuddy 里的草稿，确保输入框没有文字或附件。点击后，工作台会在 WorkBuddy 新对话里自动发送值班口令。<strong>操作时让 WorkBuddy 保持在前台，先别切换窗口。</strong></p>
+          <p>接着在 ChatGPT 桌面端的 Codex 新对话里核对预填的值班口令，点一次「发送」。如果没有自动填好，在「双人设置」点「复制 ChatGPT 口令」，粘贴到 Codex 新对话并发送。已值班的一端不用重复开启。</p>
           <p>首次遇到信任提示，请核对<a href="#trust">本机连接名称</a>后由本人确认。</p></div>
         </li>
         <li>
           <span class="number" aria-hidden="true">03</span>
           <div><h3>回到 BridgeChat 发问题</h3>
-          <p>等到显示<strong>「正在值班」</strong>，点「去双人讨论」输入自己的问题，或点「填入示例」。检查内容后点一次<strong>「发送」</strong>，保持两个窗口打开。</p></div>
+          <p>等两端都显示<strong>「正在值班」</strong>，点「去双人讨论」输入自己的问题，或点「填入示例」。检查内容后点一次<strong>「发送」</strong>，保持两个窗口打开。</p></div>
         </li>
       </ol>
       <aside class="sample" aria-label="示例问题和预期回复">
@@ -150,7 +151,7 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
         </ol>
       </aside>
     </div>
-    <p class="check"><b>下一题直接发。</b> 显示「正在值班」时，不用重复开启。一次值班最长 30 分钟。看到结束提示，点「一键开启值班」即可。</p>
+    <p class="check"><b>下一题直接发。</b> 显示「正在值班」时，不用重复开启。一次值班最长 30 分钟。看到结束提示，点「开启双方值班」即可。</p>
   </section>
   <section class="chapter" id="history" aria-labelledby="history-title">
     <div class="heading"><p class="tag">01</p><h2 id="history-title">开启值班</h2></div>
@@ -159,8 +160,8 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
         <p>先看 WorkBuddy 是否在等你确认。首次出现信任提示，请本人核对本机连接 <code>bridgechat_win</code> 和用途后再确认。「等待接单 · 刷新」只查看进度。首次安装或更新后若提示找不到工具，请保存工作，完整退出再重启 WorkBuddy。</p>
       </article>
       <article><h3>自动开启失败，怎么手动做？</h3>
-        <p>先看 WorkBuddy 是否已经收到口令，避免重复发送。<strong>手动复制仅适用于「跟随客户端」。</strong>如果指定了 WorkBuddy 模型，请用「一键开启值班」，或先在「模型与思考」改回「跟随客户端」并保存。</p>
-        <p>在「双人设置」点「复制口令并打开 WorkBuddy」或「复制值班口令」。到 WorkBuddy 新对话按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，再按回车。也可复制下面整段话。</p>
+        <p>先看 WorkBuddy 是否已经收到口令，避免重复发送。<strong>手动复制仅适用于「跟随客户端」。</strong>如果指定了 WorkBuddy 模型，请用「开启双方值班」，或先在「模型与思考」改回「跟随客户端」并保存。</p>
+        <p>在「双人设置」点「复制 WorkBuddy 口令」。到 WorkBuddy 新对话按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，再按回车。也可复制下面整段话。</p>
         <blockquote class="passphrase" tabindex="0">请用 bridgechat_win 的 bridgechat_standby 开始值班，不指定专家、团队或连接器。收到任务后只做文字回复，用 bridgechat_deliver 交回结果，再继续等待。收到 end 或我叫停时结束。</blockquote>
       </article>
     </div>
@@ -170,14 +171,14 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
     <div class="text">
       <article><h3>第一次用，保留默认设置即可</h3>
         <p>想调整时，等本频道任务结束，点「双人设置」里的<strong>「模型与思考」</strong>。设置只用于本频道接下来的双人讨论和接力。</p>
-        <p>点「刷新 Codex 模型」从本机 Codex 读取可选项。点「刷新 WorkBuddy 模型」从桌面版菜单读取。操作时让 WorkBuddy 保持在前台，输入框里不要留草稿或附件。</p>
-        <p>选好模型，再选「思考强度」。若没读到 WorkBuddy 可选档位，可点「重读强度」或保留默认。点「保存设置」。<strong>换了 WorkBuddy 模型或思考强度后，重新点「一键开启值班」</strong>，等到「正在值班」再发题。能否使用以账号权限和实际回复为准。</p>
+        <p>在 ChatGPT 的 Codex 值班对话中选模型和思考强度。点「刷新 WorkBuddy 模型」从桌面版菜单读取。操作时让 WorkBuddy 保持在前台，输入框里不要留草稿或附件。</p>
+        <p>选好模型，再选「思考强度」。若没读到 WorkBuddy 可选档位，可点「重读强度」或保留默认。点「保存设置」。<strong>换了 WorkBuddy 模型或思考强度后，重新点「开启双方值班」</strong>，等到「正在值班」再发题。能否使用以账号权限和实际回复为准。</p>
       </article>
       <article><h3>怎样调整讨论轮数？</h3>
         <p>点输入框下方的轮数，选「自定义…」，输入 <strong>1 至 20</strong> 的整数，点「应用轮数」。每轮两人各发言一次，最后由主讲汇总。1 轮预计调用 3 次，5 轮预计 11 次，20 轮预计 41 次。轮数越多，等待时间和账号用量越高。超过 3 轮时，请核对预计次数再点「确认发送」。</p>
       </article>
       <article><h3>在哪里看结果？</h3>
-        <p>回原频道看全部回复，在「任务记录」核对是否「已完成」。一键配置后无需打开 Codex 窗口。值班最长 30 分钟或 60 次等待，可能提前结束。用完可在 WorkBuddy 值班对话里说「停止值班」。</p>
+        <p>回原频道看全部回复，在「任务记录」核对是否「已完成」。请保持两个值班对话打开。值班最长 30 分钟或 60 次等待，可能提前结束。用完可在各自的值班对话里说「停止值班」。</p>
       </article>
     </div>
   </section>
@@ -189,11 +190,11 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
       <div><dt>安装中断怎么办？</dt>
         <dd>请用 Windows 10 2004 或更新版本的 x64 电脑，建议预留 6 GB。完整版含两款客户端，联网版按需从官方源下载。安装中断后可重新运行安装程序，已安装的会跳过。若单位限制安装，请联系管理员。可查看 <a href="https://developers.openai.com/codex/app/windows/" target="_blank" rel="noopener noreferrer">Codex 官方说明</a> 和 <a href="https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Installation-Win-Guide" target="_blank" rel="noopener noreferrer">WorkBuddy 官方说明</a>。登录和讨论需要网络。</dd></div>
       <div><dt>WorkBuddy 提示积分用完，怎么办？</dt>
-        <dd>打开「模型与思考」，点「刷新 WorkBuddy 模型」。如果菜单当时有标明「限时免费」的选项，可以选它，保存后再点「一键开启值班」。即使标有「限时免费」，额度耗尽的账号仍可能被中断。遇到这种情况请等额度恢复，无需反复点。显示「等待接单」时先等本次确认结束。工作台不会代为购买积分或自动改模型。</dd></div>
+        <dd>打开「模型与思考」，点「刷新 WorkBuddy 模型」。如果菜单当时有标明「限时免费」的选项，可以选它，保存后再点「开启双方值班」。即使标有「限时免费」，额度耗尽的账号仍可能被中断。遇到这种情况请等额度恢复，无需反复点。显示「等待接单」时先等本次确认结束。工作台不会代为购买积分或自动改模型。</dd></div>
       <div><dt>只收到第一条回复，怎么办？</dt>
-        <dd>先查「任务记录」。仍在运行就等一等，并确认 WorkBuddy 对话保持打开。若任务已失败或停止，先看两位助手是否已经答复。恢复登录或值班后，在<strong>原任务</strong>点「重试」，从未完成的一步继续。重复发送可能重复计费。</dd></div>
+        <dd>先查「任务记录」。仍在运行就等一等，并确认 WorkBuddy 对话保持打开。2.4.0 及更早版本的未完成讨论，请核实已有回复后重新发起。新版任务若失败或停止，先看两位助手是否已经答复。恢复登录或值班后，在<strong>原任务</strong>点「重试」，从未完成的一步继续。重复发送可能重复计费。</dd></div>
       <div><dt>要不要开「双端留全文」？</dt>
-        <dd>日常讨论不用开。它是给已获授权账号的高级设置，需要管理员配置授权服务和 WorkBuddy 本地助理，会替代普通桌面值班，并额外调用一次。工作台本身已保留本次讨论。</dd></div>
+        <dd>日常讨论不用开。它是给已获授权账号的高级设置，需要管理员配置授权服务和 WorkBuddy 本地助理，仅适用于双人接力，会额外调用一次。工作台本身已保留本次讨论。</dd></div>
       <div><dt>提示有新版本，怎么更新？</dt>
         <dd>2.3.3 及更早版本先双击新版安装包，沿用原位置安装一次。以后看到「更新并重启」点一下即可。界面小改动会自动刷新。正在讨论或有未发草稿时先完成手头的事。自动更新可在「助手」中关闭。</dd></div>
       <div><dt>什么内容可以讨论？</dt>
@@ -203,17 +204,17 @@ footer{border-top:1px solid var(--ink);padding:18px 0 36px;color:var(--muted);fo
   <section class="chapter" aria-labelledby="docs-title">
     <div class="heading"><p class="tag">04</p><h2 id="docs-title">登录与帮助</h2></div>
     <div>
-      <p class="hint">登录请从工作台或 WorkBuddy 桌面版发起。下方是官方入口，打开时需要联网。本教程可离线阅读，按 Ctrl + P 打印。</p>
+      <p class="hint">请在 ChatGPT 和 WorkBuddy 桌面端分别登录。下方是官方入口，打开时需要联网。本教程可离线阅读，按 Ctrl + P 打印。</p>
       <ul class="refs">
         <li><a href="https://www.workbuddy.cn/" target="_blank" rel="noopener noreferrer">WorkBuddy 官网与桌面版下载</a></li>
         <li><a href="https://chatgpt.com/auth/login" target="_blank" rel="noopener noreferrer">ChatGPT 账号登录</a></li>
-        <li><a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noopener noreferrer">Codex 官方说明</a></li>
+        <li><a href="https://developers.openai.com/codex/app/windows/" target="_blank" rel="noopener noreferrer">Codex 官方说明</a></li>
       </ul>
     </div>
   </section>
 </main>
 <footer>
-  <span>BridgeChat Windows · 2.4.0 桌面版</span>
+  <span>BridgeChat Windows · 2.4.1 桌面版</span>
   <a href="#top">回到开头 ↑</a>
 </footer>
 </body>

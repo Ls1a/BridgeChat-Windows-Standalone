@@ -53,39 +53,44 @@ try{
  const done=new Promise(resolve=>svc.on('exit',resolve));
 
  const mock={mirror:false,intent:false,duplex:false,match:true,keep:true,native_only:false,auto_open:false,desktop_pair:false,transcripts:[]};
- const pairOps=[],pair={codex:[],wb:[],wb_current:'演示甲',wb_efforts:{'演示甲':['中','高']},selection:{},shift:{state:'none'}};
+ const codex={configured:true,waiting:false};
+ const pairOps=[],pair={codex:[],codex_pending:false,wb:[],wb_current:'演示甲',wb_efforts:{'演示甲':['中','高']},selection:{},shift:{state:'none'}};
  const assistant={state:'inactive',detail:'离线演示，不会连接真实助理。',checked:0};
  const issuer='https://auth.example.invalid';
  const login_service={issuer:'',status:'disabled',detail:'尚未配置管理员登录服务。'};
- const mockText='读书会通知\n\n我 · 提问\n请讨论周三活动预告。\n\nCodex · 第 1 轮主张\n先发布预告，请大家预留时间。\n\nWorkBuddy · 复核\n补上“具体时间与地点另行通知”。\n\nCodex · 讨论结论\n本周三下午举办读书会，欢迎参加。具体时间与地点另行通知。';
+ const mockText='读书会通知\n\n我 · 提问\n请接力写一则周三活动预告。\n\nCodex · 起草\n先发布预告，请大家预留时间。\n\nWorkBuddy · 复核交付\n周三下午举办读书会，欢迎参加。具体时间与地点另行通知。';
  let preview=true;
  await ctx.route('**/*',async route=>{
    const req=route.request(),path=new URL(req.url());
    if(path.origin!==origin){errors.push('network outside fixture');return route.abort();}
+   if(!live&&['/api/install','/api/login'].includes(path.pathname)){
+     errors.push('unexpected CLI operation: '+path.pathname);
+     return route.fulfill({status:400,json:{ok:false}});
+   }
    if(path.pathname==='/api/send'){
      const message=req.postDataJSON();payload.push(message);
      if(!live&&message.rounds>3)return route.fulfill({status:200,json:{ok:true}});
    }
    if(path.pathname==='/api/pair'&&!live){
      const {action,...args}=req.postDataJSON();pairOps.push({action,...args});
-     if(preview||!mock.desktop_pair)errors.push('pair operation outside desktop mode');
-     if(action==='codex')pair.codex=[
-       {model:'fixture-A',name:'示例甲',default:true,efforts:['low','medium'],default_effort:'low'},
-       {model:'fixture-B',name:'示例乙',efforts:['max','ultra','persistent'],default_effort:'max'}];
+     if(preview||action==='codex')errors.push('unexpected pair operation: '+action);
      if(action==='workbuddy')pair.wb=['演示甲','演示乙'];
      if(action==='efforts')pair.wb_efforts[args.wb_model]=['普通','深度'];
      if(action==='save'){
        const {room_id,...selection}=args;
        pair.selection=selection;
      }
-     if(action==='start')pair.shift={state:'pending',model:pair.selection.wb_model,effort:pair.selection.wb_effort};
+     if(action==='both'){
+       if(!codex.waiting)pair.codex_pending=true;
+       if(pair.shift.state!=='ready')pair.shift={state:'pending',model:pair.selection.wb_model,effort:pair.selection.wb_effort};
+     }
      return route.fulfill({status:200,json:{ok:true}});
    }
    if(path.pathname==='/api/state'&&!live){
      const res=await route.fetch(),data=await res.json();
      data.preview=preview;
      const j=data.jobs.at(-1);
-     if(mock.mirror&&j?.status==='done'&&data.jobs.length>1&&!mock.transcripts.length){
+     if(mock.mirror&&j?.mode==='relay'&&j.status==='done'&&!mock.transcripts.length){
        mock.transcripts.push({job_id:j.id,complete:true,detail:'模拟全文回执 · 接收情况以本机记录为准。'},
         {job_id:'over_limit',complete:false,detail:'超过 40,000 字，全文保留在本机。'});
      }
@@ -93,10 +98,12 @@ try{
      if(!preview){
        data.pair_options=pair;
        data.agents.workbuddy.waiting=pair.shift.state==='ready';
-       Object.assign(data.clients.workbuddy,{registered:true,connected:true,launch:''});
+       for(const actor of ['codex','workbuddy']){
+         Object.assign(data.clients[actor],{registered:true,connected:true,detected:true,launch:'mock-'+actor});
+       }
        const configured=login_service.status==='success';
        Object.assign(data.agents.workbuddy,{configured,route:configured?'openapi':'auto'});
-       Object.assign(data.agents.codex,{configured:true});
+       Object.assign(data.agents.codex,codex);
      }
      return route.fulfill({response:res,json:data});
    }
@@ -132,7 +139,7 @@ try{
    Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>text,writeText:async value=>{text=value}}});
  });
  page=await ctx.newPage();page.setDefaultTimeout(12000);
- page.on('pageerror',err=>errors.push(err.message));
+ page.on('pageerror',err=>errors.push(err.stack||err.message));
  page.on('response',r=>{if(r.status()>=400)errors.push('HTTP '+r.status()+' '+new URL(r.url()).pathname);});
  const panel=page.locator('#panelBody');
  const control=name=>panel.getByRole('switch',{name,exact:true});
@@ -140,6 +147,13 @@ try{
  const tick=async()=>{
    const req=page.waitForResponse(r=>r.url().endsWith('/api/state'));
    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await req;await page.waitForTimeout(180);
+ };
+ const blocked=async draft=>{
+   const before=payload.length;
+   await page.fill('#composerInput',draft);await page.press('#composerInput','Enter');
+   await page.locator('#panelClose').waitFor();await click('panelClose');
+   assert.equal(await page.inputValue('#composerInput'),draft);
+   assert.equal(payload.length,before);
  };
  await page.goto(url);await seen('#connLabel','模拟预览');await seen('#mirrorQuick','双人设置');
  await layout();await shot('home');
@@ -162,7 +176,7 @@ try{
   await click('mirrorQuick');await seen('#panelBody','一键配置双人讨论');await layout();await shot('quick');
   await btn('一键配置双人讨论','#panelBody').click();await seen('#panelBody','已配置双人讨论');
   assert.deepEqual(operations.at(-1),{op:'set',room_id:'local',field:'desktop_pair',value:true});
-  await btn('去双人讨论','#panelBody').click();await seen('#agentExecControls','桌面值班');
+  await btn('去双人讨论','#panelBody').click();await seen('#agentExecControls','双端值班中');
   const rounds=page.getByLabel('讨论轮次',{exact:true});
   await rounds.selectOption('5');await seen('#agentExecControls','11 次');
   await rounds.selectOption('custom');
@@ -181,32 +195,54 @@ try{
     await seen('#panelTitle','7 轮');await btn('确认发送','#panelBody').click();
     await page.waitForFunction(()=>document.querySelector('#composerInput').value==='');
     assert.equal(payload.length,count+1);assert.equal(payload.at(-1).rounds,7);
+    await rounds.selectOption('1');
     preview=false;await tick();
-    await seen('#agentExecControls','一键开启值班');
-    await click('mirrorQuick');await seen('#panelBody','复制值班口令');
+    await seen('#agentExecControls','开启双方值班');
+    await click('mirrorQuick');
+    await seen('#panelBody .duty-state','ChatGPT · 未值班');await seen('#panelBody .duty-state','WorkBuddy · 未值班');
     await btn('模型与思考','#panelBody').click();
     const choose=(label,value)=>panel.getByLabel(label,{exact:true}).selectOption(value);
-    await choose('Codex 模型','fixture-B');
-    for(const effort of ['max','ultra','persistent'])assert((await panel.getByLabel('Codex 思考强度').textContent()).includes(effort));
-    await choose('Codex 思考强度','persistent');
+    await seen('#panelBody','跟随 ChatGPT 值班对话');
+    assert.equal(await btn('刷新 Codex 模型','#panelBody').count(),0);
     assert(await panel.getByLabel('WorkBuddy 思考强度').isDisabled());
     await btn('刷新 WorkBuddy 模型','#panelBody').click();
     await choose('WorkBuddy 模型','演示乙');await choose('WorkBuddy 思考强度','深度');
     await tick();await layout();await shot('pair-models');
     await size(430,780);await layout();await shot('pair-models-narrow');await size(1440,1152);
-    await btn('保存设置','#panelBody').click();await seen('#panelBody','手工口令仅适用');
-    assert.deepEqual(pairOps,[{action:'codex'},{action:'workbuddy'},{action:'efforts',wb_model:'演示乙'},
-      {action:'save',room_id:'local',model:'fixture-B',effort:'persistent',wb_model:'演示乙',wb_effort:'深度'}]);
+    await btn('保存设置','#panelBody').click();await seen('#panelBody','开启双方值班');
+    assert.deepEqual(pairOps,[{action:'workbuddy'},{action:'efforts',wb_model:'演示乙'},
+      {action:'save',room_id:'local',model:'',effort:'',wb_model:'演示乙',wb_effort:'深度'}]);
     await layout();await shot('desktop-start');
     await click('panelClose');await click('pairModelsQuick');
     assert.equal(await panel.getByLabel('WorkBuddy 模型').inputValue(),'演示乙');
-    await click('panelClose');await btn('一键开启值班','#agentExecControls').click();
-    await seen('#agentExecControls','等待接单');await btn('等待接单 · 刷新','#agentExecControls').click();
-    await tick();await click('mirrorQuick');await seen('#panelBody','等待接单');
-    assert.equal(await btn('一键开启值班','#panelBody').count(),0);
-    assert.deepEqual(pairOps.filter(x=>x.action==='start'),[{action:'start',room_id:'local'}]);
-    pair.shift.state='ready';await tick();await seen('#panelBody','正在值班');
-    await click('panelClose');await seen('#agentExecControls','桌面值班中');
+    await click('panelClose');await btn('开启双方值班','#agentExecControls').click();
+    const starts=()=>pairOps.filter(x=>x.action==='both');
+    const start={action:'both',room_id:'local'};
+    await btn('等待接单 · 刷新','#agentExecControls').click();
+    await tick();await click('mirrorQuick');
+    await seen('#panelBody .duty-state','ChatGPT · 等待接单');await seen('#panelBody .duty-state','WorkBuddy · 等待接单');
+    assert.equal(await btn('开启双方值班','#panelBody').count(),0);
+    assert.deepEqual(starts(),[start]);
+    await click('panelClose');
+    // A CLI install and an MCP connection are not a desktop duty acknowledgement.
+    const draft='请为周五午间的图书交换写预告。';
+    codex.waiting=true;pair.codex_pending=false;await tick();await blocked(draft);
+    codex.waiting=false;pair.shift.state='ready';await tick();
+    await seen('#agentExecControls','开启 ChatGPT 值班');await blocked(draft);
+    await btn('开启 ChatGPT 值班','#agentExecControls').click();
+    await seen('#agentExecControls','等待接单');assert.deepEqual(starts(),[start,start]);
+    assert.equal(pair.shift.state,'ready');
+    Object.assign(codex,{configured:false,waiting:true});pair.codex_pending=false;
+    await tick();await seen('#agentExecControls','双端值班中');await seen('#mirrorQuick','正在值班');
+    await click('mirrorQuick');
+    await seen('#panelBody .duty-state','ChatGPT · 正在值班');await seen('#panelBody .duty-state','WorkBuddy · 正在值班');
+    await layout();await shot('desktop-ready');await click('panelClose');
+    const sent=payload.length;
+    await click('btnSendMsg');await seen('.msg-text',draft);
+    assert.equal(payload.length,sent+1);assert.equal(payload.at(-1).mode,'discuss');
+    assert.equal(payload.at(-1).rounds,1);
+    await page.locator('.bc-job').last().getByText('已完成',{exact:false}).waitFor();
+    assert(!pairOps.some(op=>['start','codex'].includes(op.action)));
     preview=true;await tick();
   }
   await page.fill('#composerInput','');await rounds.selectOption('1');
@@ -217,11 +253,19 @@ try{
  assert.deepEqual(operations.at(-1),{op:'set',room_id:'local',field:'mirror',value:true});
  await checkSwitch('自动打开 Codex',false);await checkSwitch('保留客户端会话',true);
  await click('panelClose');
- await seen('#agentExecControls','3 + 1');await click('targetRelay');await seen('#agentExecControls','2 + 1');
- await click('targetDiscuss');await send('请讨论周三活动预告。');
+ await click('targetDiscuss');await seen('#agentExecControls','3 次');
+ assert(!(await page.locator('#agentExecControls').innerText()).includes('3 + 1'));
+ if(!live){
+   // An old room with mirroring enabled must still use both desktop agents for discussion.
+   preview=false;codex.waiting=false;codex.configured=true;await tick();
+   await blocked('原频道里的讨论草稿');
+   preview=true;await tick();
+ }
+ await click('targetRelay');await seen('#agentExecControls','2 + 1');
+ await send('请接力写一则周三活动预告。');
  await page.locator('.bc-job').last().getByText('已完成',{exact:false}).waitFor();
  await page.locator('.transcript-link').last().waitFor();
- assert.equal(payload.at(-1).mode,'discuss');
+ assert.equal(payload.at(-1).mode,'relay');
  await click('nativeThreads');await checkSwitch('双端留全文',true);
  await seen('#recentTranscripts','查看全文');await layout();await shot('native');
  await btn('查看全文','#recentTranscripts').first().click();await page.locator('#transcriptText').waitFor();
@@ -244,7 +288,8 @@ try{
    }
    preview=true;assistant.state='inactive';await tick();
  }
- await click('panelClose');await page.reload();await seen('#mirrorQuick','已开启');
+ await click('panelClose');await page.reload();await seen('#connLabel','模拟预览');
+ await click('targetRelay');await seen('#mirrorQuick','已开启');
  await size(1040,710);await layout();await click('nativeThreads');await checkSwitch('双端留全文',true);await layout();
  await size(430,780);await layout();await shot('native-narrow');
  await btn('查看全文','#recentTranscripts').first().click();await page.locator('#transcriptText').waitFor();
@@ -288,7 +333,7 @@ try{
  }
  await click('btnQuit');await btn('退出工作台','#panelBody').click();await seen('#ended','已退出');
  assert.equal(await done,0);assert.deepEqual(errors,[]);
- console.log('PASS v2.3 '+(live?'real loopback API':'offline transport mock')+' with simulated providers, mirror confirmation, separate intent permission, assistant probe, call count, read-only transcript/copy, persistence and responsive checks');
+ console.log('PASS dual desktop '+(live?'real loopback API':'offline transport mock')+' with simulated providers, mirror confirmation, separate intent permission, assistant probe, call count, read-only transcript/copy, persistence and responsive checks');
 } catch(e) {
  if(page)await shot('error');console.error(errors);throw e;
 } finally {

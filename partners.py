@@ -188,7 +188,6 @@ def action(studio,p):
     if op=="probe":
         if providers.preview:
             return dict(detail="离线演示，不会连接真实助理。")
-        providers.watch_codex(force=True)
         started=providers.watch(force=True)
         return dict(detail="正在检测本地助理。" if started else providers.inspect()["workbuddy"]["assistant"]["detail"])
     if op=="transcript":
@@ -232,7 +231,7 @@ def action(studio,p):
             if field=="mirror" and value:
                 db.execute("INSERT OR REPLACE INTO options VALUES(?,'keep',1)",(rid,))
                 db.execute("INSERT OR REPLACE INTO options VALUES(?,'desktop_pair',0)",(rid,))
-                detail="已开启免值班协作。双人任务使用 Codex 本机会话和已授权的 WorkBuddy 本地助理。"
+                detail="双人接力将使用 Codex 本机会话和已授权的 WorkBuddy 本地助理。双人讨论仍由两个桌面端接单。"
             if field in ("desktop_pair","native_only","keep"):
                 opt=settings(db,rid)
                 opt[field]=value
@@ -240,7 +239,7 @@ def action(studio,p):
                     raise ValueError("仅原生会话与桌面双人接单同时开启时，请保留 Codex 会话。")
             if field=="desktop_pair" and value:
                 db.executemany("INSERT OR REPLACE INTO options VALUES(?,?,0)",[(rid,"mirror"),(rid,"auto_open")])
-                detail="本频道双人任务将使用 Codex CLI 和 WorkBuddy 桌面值班。"
+                detail="双人接力将使用 Codex CLI 和 WorkBuddy 桌面值班。双人讨论仍由两个桌面端接单。"
             if field in ("intent","match") and not value:
                 stop=[r[0] for r in db.execute("SELECT job FROM matched_by_tag JOIN jobs ON jobs.id=job "
                                               "WHERE status IN ('running','queued')")]
@@ -297,7 +296,16 @@ def idle(db,rid):
         raise ValueError("请先停止或等待当前频道的任务完成。")
 
 
-STANDBY_HINT="WorkBuddy 尚未值班。请点「一键开启值班」，或在「双人设置」复制口令。"
+STANDBY_HINT="WorkBuddy 尚未值班。请在「双人设置」里开启 WorkBuddy 值班。"
+
+
+def dual_routes(studio,actors):
+    """A desktop discussion cannot delegate to CLI, API or a simulated actor."""
+    labels={"codex":"ChatGPT（Codex）","workbuddy":"WorkBuddy"}
+    missing=[title for actor,title in labels.items() if actor in actors and not duty.ready(studio.room,actor)]
+    if missing:
+        raise RuntimeError("、".join(missing)+" 尚未值班。请点「开启双方值班」，等双方就绪后再发起讨论。")
+    return {actor:("desktop",labels[actor]+" 桌面值班") for actor in actors}
 
 
 def desktop_routes(studio,actors):
@@ -344,7 +352,7 @@ class Routing:
             self.opt=settings(db,self.rid)
             if desktop_pair:
                 self.prefs=pairing.job_prefs(db,self.jid)
-            self.segment="full" if mirror else segment(job,self.origin)
+            self.segment="desktop-discuss" if self.prefs.get("dual_desktop") else ("full" if mirror else segment(job,self.origin))
             self.connectors=self.check(db)
             if self.options and routes.get("workbuddy",("",))[0]=="desktop":
                 compatible=[o["cards"] for o in duty.offers(db,"workbuddy") if duty.supports(o["cards"],"",self.connectors)]
@@ -508,7 +516,7 @@ class Routing:
             reply=self.providers.call(actor,route,msg,cancel,self.jid,connectors=requested)
         else:
             reply=self.providers.call(actor,route,msg,cancel,self.jid)
-        if self.desktop_pair:
+        if self.desktop_pair and not (actor=="codex" and route=="desktop"):
             fields=("model","effort") if actor=="codex" else ("wb_model","wb_effort")
             for field in fields:
                 if self.prefs[field]:

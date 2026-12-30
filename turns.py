@@ -123,6 +123,9 @@ class Studio:
     def __init__(self,room,providers):
         self.room=room
         self.providers=providers
+        # The installed app always resolves discussions via two live desktop offers.
+        # Isolated simulators can supply their own routes without opening real applications.
+        self.desktop_discussion=bool(providers.manager.native and not providers.preview)
         self.lock=threading.RLock()
         self.wake=threading.Event()
         self.closed=False
@@ -186,7 +189,7 @@ class Studio:
                 if self.closed:
                     raise ValueError("工作台已退出。")
                 with self.room._db() as db:
-                    res=self.send(db,p,op=="import")
+                    res=self.send(db,p,op=="import",desktop_discussion=self.desktop_discussion)
                 if res["job_id"] and not res.get("deduplicated"):
                     self.start_worker()
                 return res
@@ -231,7 +234,7 @@ class Studio:
         return dict(room_id=rid)
 
     @staticmethod
-    def send(db,p,external,origin=""):
+    def send(db,p,external,origin="",*,desktop_discussion=False):
         rid=p.get("room_id","local")
         channel(db,rid,True)
         value=_text(p.get("text"))
@@ -292,7 +295,13 @@ class Studio:
             partners.bind(db,root,jid,origin,rid,value,expert,connectors,any(s[0]=="workbuddy" for s in stages))
             if mode in ("relay","discuss") and not origin:
                 opt=partners.settings(db,rid)
-                if opt["mirror"]:
+                if mode=="discuss" and desktop_discussion:
+                    # Snapshot the WorkBuddy selection only. The ChatGPT model belongs to its own chat.
+                    prefs=pairing.selection(db,rid)
+                    prefs.update(model="",effort="",dual_desktop=True)
+                    db.execute("INSERT INTO desktop_pairs VALUES(?)",(jid,))
+                    db.execute("INSERT INTO pair_jobs VALUES(?,?)",(jid,json.dumps(prefs)))
+                elif opt["mirror"]:
                     fulltext.start(db,jid)
                 elif opt["desktop_pair"]:
                     db.execute("INSERT INTO desktop_pairs VALUES(?)",(jid,))
@@ -398,10 +407,14 @@ class Studio:
             prior=db.execute("SELECT * FROM outputs WHERE job=? ORDER BY ordinal",(jid,)).fetchall()
             mirror=bool(fulltext.pending(db,jid))
             desktop_pair=bool(db.execute("SELECT 1 FROM desktop_pairs WHERE job=?",(jid,)).fetchone())
-            if desktop_pair and not partners.settings(db,job["room_id"])["desktop_pair"]:
+            both=self.desktop_discussion and job["mode"]=="discuss"
+            if both and (not desktop_pair or mirror or not pairing.job_prefs(db,jid).get("dual_desktop")):
+                raise RuntimeError("旧版讨论的接单方式已变更，请核对已有结果后重新发起双桌面讨论。")
+            if desktop_pair and not both and not partners.settings(db,job["room_id"])["desktop_pair"]:
                 raise RuntimeError("本任务使用 WorkBuddy 桌面值班。请在「双人设置」重新启用后再重试。")
         actors={s[0] for s in sequence[len(prior):]}
-        routes=(fulltext.routes(self,job) if mirror else partners.desktop_routes(self,actors) if desktop_pair
+        routes=(partners.dual_routes(self,actors) if both else
+                fulltext.routes(self,job) if mirror else partners.desktop_routes(self,actors) if desktop_pair
                 else self.providers.select(actors))
         routing=partners.Routing(self,job,routes,mirror=mirror,desktop_pair=desktop_pair)
         for i in range(len(prior),len(sequence)):

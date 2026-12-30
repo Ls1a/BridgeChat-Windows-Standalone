@@ -242,13 +242,6 @@ Section "BridgeChat"
 !ifdef CLIENTS_DIR
   SetCompress auto
 !endif
-  DetailPrint "检查双人讨论所需的 Codex 工具…"
-  ClearErrors
-  ExecWait '"${PY}" -I -B -X utf8 "$INSTDIR\app\provision.py" tool codex' $0
-  ${If} ${Errors}
-  ${OrIf} $0 != 0
-    MessageBox MB_ICONEXCLAMATION|MB_OK "未找到可用的 Codex 工具。联网后请在双人设置中点「一键配置双人讨论」补装。" /SD IDOK
-  ${EndIf}
   startApp:
   ClearErrors
   Exec '"${PY}" ${ARGS}'

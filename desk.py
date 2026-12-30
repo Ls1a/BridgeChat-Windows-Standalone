@@ -78,7 +78,6 @@ class Workspace:
                     self._launch(client)
 
         self.providers.watch()
-        self.providers.watch_codex(force=on_open)
 
     def _launch(self, client):
         info = self.clients[client]
@@ -175,7 +174,6 @@ class Workspace:
                         info = self.manager.sync(client, action)
                         self.clients[client] = info
                         self.providers.watch()
-                        self.providers.watch_codex()
                         info["running"] = is_running(client, info["launch"], self.apps())
                         if info.get("error"):
                             raise ValueError(info["detail"])

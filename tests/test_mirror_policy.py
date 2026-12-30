@@ -151,7 +151,7 @@ class Policies(unittest.TestCase):
         self.switch("desktop_pair")
         key=self.add("时间安排")
         self.send(dual=True)
-        self.assertIn("复制口令",self.ws.state()["jobs"][-1]["detail"])
+        self.assertEqual("WorkBuddy 尚未值班。请在「双人设置」里开启 WorkBuddy 值班。",self.ws.state()["jobs"][-1]["detail"])
         with patch("partners.duty.offers",return_value=[dict(sid="standby",cards=[])]):
             self.send(dual=True,connector_ids=[key])
         self.assertIn("连接器",self.ws.state()["jobs"][-1]["detail"])
