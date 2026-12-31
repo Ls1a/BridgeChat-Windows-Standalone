@@ -71,6 +71,24 @@ class StartBoth(unittest.TestCase):
         self.start()
         self.assertEqual(self.log,["codex"])
 
+    def test_resume_chat_alone_skips_missing_or_paused_reviewer(self):
+        self.ws.clients["workbuddy"].update(registered=False,launch="",error=True)
+        (self.ws.room.root/"workbuddy.paused").touch()
+        for _ in range(2):
+            self.ws.api("pair",dict(action="chat",room_id="local"))
+        self.assertEqual(self.log,["codex"])
+        self.ws.pairs.native.assert_not_called()
+        self.startfile.assert_called_once_with(pairing.CODEX_URL)
+        with self.assertRaises(ValueError):
+            self.ws.api("pair",dict(action="chat",room_id="local",prompt="custom"))
+
+    def test_resume_workbuddy_alone_skips_missing_chat(self):
+        self.ws.clients["codex"].update(registered=False,launch="",error=True)
+        (self.ws.room.root/"codex.paused").touch()
+        self.ws.api("pair",dict(action="start",room_id="local"))
+        self.assertEqual(self.log,["workbuddy"])
+        self.startfile.assert_not_called()
+
     def test_ready_codex(self):
         self.offer("codex")
         self.start()

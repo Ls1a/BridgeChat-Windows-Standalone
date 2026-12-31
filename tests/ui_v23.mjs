@@ -54,6 +54,8 @@ try{
 
  const mock={mirror:false,intent:false,duplex:false,match:true,keep:true,native_only:false,auto_open:false,desktop_pair:false,transcripts:[]};
  const codex={configured:true,waiting:false};
+ const clientFlags={codex:{},workbuddy:{}},syncOps=[];
+ let recovery=null;
  const pairOps=[],pair={codex:[],codex_pending:false,wb:[],wb_current:'演示甲',wb_efforts:{'演示甲':['中','高']},selection:{},shift:{state:'none'}};
  const assistant={state:'inactive',detail:'离线演示，不会连接真实助理。',checked:0};
  const issuer='https://auth.example.invalid';
@@ -71,6 +73,12 @@ try{
      const message=req.postDataJSON();payload.push(message);
      if(!live&&message.rounds>3)return route.fulfill({status:200,json:{ok:true}});
    }
+   if(path.pathname==='/api/sync'&&!live){
+     const op=req.postDataJSON();syncOps.push(op);
+     if(preview||op.action!=='auto'||!Object.hasOwn(clientFlags,op.client))errors.push('unexpected connection change');
+     else clientFlags[op.client].registered=true;
+     return route.fulfill({status:200,json:{ok:true}});
+   }
    if(path.pathname==='/api/pair'&&!live){
      const {action,...args}=req.postDataJSON();pairOps.push({action,...args});
      if(preview||action==='codex')errors.push('unexpected pair operation: '+action);
@@ -80,7 +88,9 @@ try{
        const {room_id,...selection}=args;
        pair.selection=selection;
      }
+     if(action==='chat')pair.codex_pending=true;
      if(action==='both'){
+        if(Object.values(clientFlags).some(c=>c.registered===false||c.paused||c.launch===''))errors.push('standby before desktop setup');
        if(!codex.waiting)pair.codex_pending=true;
        if(pair.shift.state!=='ready')pair.shift={state:'pending',model:pair.selection.wb_model,effort:pair.selection.wb_effort};
      }
@@ -90,6 +100,7 @@ try{
      const res=await route.fetch(),data=await res.json();
      data.preview=preview;
      const j=data.jobs.at(-1);
+      if(!preview&&j&&recovery)Object.assign(j,recovery);
      if(mock.mirror&&j?.mode==='relay'&&j.status==='done'&&!mock.transcripts.length){
        mock.transcripts.push({job_id:j.id,complete:true,detail:'模拟全文回执 · 接收情况以本机记录为准。'},
         {job_id:'over_limit',complete:false,detail:'超过 40,000 字，全文保留在本机。'});
@@ -99,7 +110,7 @@ try{
        data.pair_options=pair;
        data.agents.workbuddy.waiting=pair.shift.state==='ready';
        for(const actor of ['codex','workbuddy']){
-         Object.assign(data.clients[actor],{registered:true,connected:true,detected:true,launch:'mock-'+actor});
+         Object.assign(data.clients[actor],{registered:true,connected:true,detected:true,launch:'mock-'+actor},clientFlags[actor]);
        }
        const configured=login_service.status==='success';
        Object.assign(data.agents.workbuddy,{configured,route:configured?'openapi':'auto'});
@@ -243,6 +254,63 @@ try{
     assert.equal(payload.at(-1).rounds,1);
     await page.locator('.bc-job').last().getByText('已完成',{exact:false}).waitFor();
     assert(!pairOps.some(op=>['start','codex'].includes(op.action)));
+    // Installed clients, transport registration and live duty are distinct states.
+    const beforeSetup=payload.length;
+    codex.waiting=false;pair.shift={state:'none'};
+    clientFlags.codex={registered:true,launch:'',detected:false,connected:false};
+    await tick();await click('mirrorQuick');await seen('#panelBody','未找到 ChatGPT');
+    assert.equal(await btn('开启双方值班','#panelBody').count(),0);
+    clientFlags.codex={};clientFlags.workbuddy={paused:true,registered:false,connected:false};
+    await tick();await seen('#panelBody','WorkBuddy 已暂停');
+    assert.equal(await btn('开启双方值班','#panelBody').count(),0);
+    assert.deepEqual(syncOps,[]);assert.deepEqual(starts(),[start,start]);
+    assert.equal(payload.length,beforeSetup);
+    await click('panelClose');
+    clientFlags.workbuddy={registered:false,connected:false};
+    await tick();
+    const retained='请为周五下午的读书会写一条通知。';
+    await page.fill('#composerInput',retained);await page.press('#composerInput','Enter');
+    await btn('配置并开启值班','#panelBody').click();
+    await seen('#panelBody .duty-state','WorkBuddy · 等待接单');
+    assert.deepEqual(syncOps,[{client:'workbuddy',action:'auto'}]);
+    assert.deepEqual(starts(),[start,start,start]);
+    codex.waiting=true;pair.codex_pending=false;await tick();
+    await seen('#panelBody .duty-state','ChatGPT · 正在值班');await seen('#panelBody','等待 WorkBuddy');
+    assert.doesNotMatch(await panel.innerText(),/在 ChatGPT[^。\n]*点(?:击)?[「“]?发送/);
+    const refresh=btn('等待接单 · 刷新','#panelBody');
+    await refresh.focus();
+    clientFlags.codex.last_seen=12345;await tick();
+    assert(await refresh.evaluate(n=>document.activeElement===n),'Heartbeat must not reset keyboard focus');
+    clientFlags.workbuddy.connected=true;pair.shift.state='ready';await tick();
+    const sendDraft=btn('发送已保留的问题','#panelBody');
+    await sendDraft.waitFor();assert.equal(payload.length,beforeSetup);
+    assert.equal(await page.inputValue('#composerInput'),retained);
+    await shot('draft-ready');await sendDraft.click();await seen('.msg-text',retained);
+    await page.locator('.bc-job').last().getByText('已完成',{exact:false}).waitFor();
+    assert.equal(payload.length,beforeSetup+1);assert.equal(payload.at(-1).text,retained);
+    assert.equal(payload.at(-1).mode,'discuss');assert.deepEqual(starts(),[start,start,start]);
+    // Reuse the latest fixture job without retrying or changing the server-side record.
+    recovery={status:'failed',resume:'legacy',detail:'旧版讨论的接单方式已变更',completed:0,needed:[]};
+    await tick();await seen('.bc-job.failed','旧版讨论');
+    const failedRow=page.locator('.msg-row').filter({has:page.locator('.bc-job.failed')}).last();
+    assert.equal(await failedRow.getByRole('button',{name:/重试|从第.*步继续/}).count(),0);
+    recovery={status:'failed',resume:'desktop',detail:'汇总中断',completed:2,needed:['codex'],actor:'codex',step:3};
+    pair.shift={state:'none'};await tick();
+    const resume=failedRow.getByRole('button',{name:'从第 3 步继续',exact:true});
+    await resume.waitFor();assert(await resume.isEnabled());
+    assert.equal(payload.length,beforeSetup+1);
+    // Only the lead owes the final reply. An absent reviewer must not block or restart.
+    codex.waiting=false;clientFlags.workbuddy={paused:true,launch:''};await tick();
+    await failedRow.getByRole('button',{name:'恢复值班并继续',exact:true}).click();
+    await seen('#panelBody','只剩定稿');
+    assert.equal(await panel.locator('.duty-state').count(),1);
+    await btn('开启 ChatGPT 值班','#panelBody').click();await seen('#panelBody','等待接单');
+    assert.deepEqual(pairOps.at(-1),{action:'chat',room_id:'local'});
+    codex.waiting=true;pair.codex_pending=false;await tick();
+    await btn('从第 3 步继续','#panelBody').waitFor();
+    await layout();await shot('resume-final');await click('panelClose');
+    assert.equal(payload.length,beforeSetup+1);
+    clientFlags.workbuddy={};recovery=null;pair.shift={state:'ready'};
     preview=true;await tick();
   }
   await page.fill('#composerInput','');await rounds.selectOption('1');

@@ -175,15 +175,46 @@ class Studio:
             result["jobs"]=[dict(r) for r in db.execute(
                 "SELECT id,message_id,mode,target,lead,rounds,status,detail,actor,step,steps FROM jobs "
                 "WHERE room_id=? ORDER BY created DESC LIMIT 200",(rid,))][::-1]
+            self._progress(db,result["jobs"])
         result.update(agents=self.providers.inspect(),preview=self.providers.preview)
         return result
+
+    def _progress(self,db,jobs):
+        """Expose progress for visible jobs only. No prompts, tickets or session IDs."""
+        visible={j["id"]:j for j in jobs if j["status"]!="done"}
+        if not visible:
+            return
+        slots=",".join("?" for _ in visible)
+        # Count committed replies. The step counter may already point at a failed step.
+        rows=db.execute(f"""
+            SELECT j.id,j.attempt,p.prefs,r.job_id AS peer,
+                   (SELECT COUNT(*) FROM outputs o WHERE o.job=j.id) AS completed,
+                   d.expires,d.claimed<>'' AS claimed
+            FROM jobs j LEFT JOIN pair_jobs p ON p.job=j.id
+            LEFT JOIN peer_requests r ON r.job_id=j.id
+            LEFT JOIN dispatch d ON d.job=j.id AND j.status='running' AND d.client=j.actor
+            WHERE j.id IN ({slots})""",tuple(visible))
+        for row in rows:
+            job=visible[row["id"]]
+            if row["peer"]:
+                job["resume"]="peer"
+            elif self.desktop_discussion and job["mode"]=="discuss":
+                if not json.loads(row["prefs"] or "{}").get("dual_desktop"):
+                    job["resume"]="legacy"
+                    continue
+                completed=row["completed"]
+                sequence=plan(job["mode"],job["lead"],job["target"],job["rounds"])
+                job.update(resume="desktop",completed=completed,attempt=row["attempt"],
+                           needed=list(dict.fromkeys(s[0] for s in sequence[completed:])))
+                if row["expires"] is not None:
+                    job.update(delivery="claimed" if row["claimed"] else "waiting",expires=row["expires"])
 
     def action(self,op,p):
         if op=="collab":
             with self.lock:
                 return partners.action(self,p)
         if op in ("stop","retry"):
-            return self.control(op,p.get("id"))
+            return self.control(op,p.get("id"),p.get("attempt"))
         if op in ("send","import"):
             with self.lock:
                 if self.closed:
@@ -313,7 +344,7 @@ class Studio:
                        (jid,rid,mid,mode,target,lead,rounds,stages[0][0],len(stages),time.time(),value,context))
         return dict(id=mid,job_id=jid)
 
-    def control(self,op,jid):
+    def control(self,op,jid,attempt=None):
         if type(jid) is not str:
             raise ValueError("缺少任务编号。")
         with self.lock:
@@ -334,6 +365,8 @@ class Studio:
                         return {}
                     db.execute("UPDATE jobs SET status='cancelled',detail='已停止。平台上已发出的请求可能仍会消耗额度。' WHERE id=?",(jid,))
                 elif op=="retry" and job["status"] in ("failed","cancelled"):
+                    if attempt is not None and (type(attempt) is not int or attempt!=job["attempt"]):
+                        raise ValueError("这次重试已经处理，请刷新查看最新进度。")
                     if db.execute("SELECT 1 FROM peer_requests WHERE job_id=?",(jid,)).fetchone():
                         raise ValueError("互调任务结束后不可从工作台重派，请在发起端确认后发起新请求。")
                     db.execute("UPDATE jobs SET status='queued',attempt=attempt+1,detail='准备从未完成步骤继续' WHERE id=?",(jid,))

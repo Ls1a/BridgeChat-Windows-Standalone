@@ -121,7 +121,7 @@ class PairOptions:
                 proc.kill()
                 proc.wait()
 
-    def start_both(self,rid,permit):
+    def start_both(self,rid,permit,*,chat_only=False):
         from turns import channel
         ws=self.ws
         with ws.studio.lock,ws.room._db() as db:
@@ -129,16 +129,18 @@ class PairOptions:
             if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','queued')").fetchone():
                 raise ValueError("请等当前任务结束后再开启值班。")
             ready={"codex":any(not o["cards"] for o in duty.offers(db,"codex")),
-                   "workbuddy":bool(selected_offers(db,selection(db,rid),duty.offers(db,"workbuddy")))}
+                   "workbuddy":chat_only or bool(selected_offers(db,selection(db,rid),duty.offers(db,"workbuddy")))}
             pending=duty.shift_state(db)["state"]=="pending"
             for client,title in (("codex","ChatGPT"),("workbuddy","WorkBuddy")):
+                if chat_only and client=="workbuddy":
+                    continue
                 info=ws.clients.get(client,{})
                 if paused(ws.room.root,client) or (not ready[client] and
                         (not info.get("registered") or not info.get("launch") or info.get("error"))):
                     raise ValueError("请先在双人设置检查 "+title+" 的安装和连接。")
         if all(ready.values()):
             self.codex_until=0
-            return dict(detail="双方已在值班，可以发送问题。")
+            return dict(detail="ChatGPT 已在值班，可以继续定稿。" if chat_only else "双方已在值班，可以发送问题。")
         # Finish WorkBuddy's foreground operation before opening ChatGPT.
         if not ready["workbuddy"] and not pending:
             self.workbuddy("start",rid,{},permit)
@@ -149,8 +151,8 @@ class PairOptions:
                 except (AttributeError,OSError):
                     raise ValueError("未能打开 ChatGPT，请在双人设置复制口令，发到 ChatGPT 的 Codex 新对话。") from None
                 self.codex_until=time.monotonic()+120
-            return dict(detail="请在 ChatGPT 的新对话中核对值班口令，点发送。两端接单后工作台会自动更新。")
-        return dict(detail="ChatGPT 已在值班，正在等 WorkBuddy 接单。")
+            return dict(detail="请在 ChatGPT 的新对话中核对值班口令，点发送。接单后工作台会自动更新。")
+        return dict(detail="ChatGPT 已在值班，可以继续定稿。" if chat_only else "ChatGPT 已在值班，正在等 WorkBuddy 接单。")
 
     def run(self,p,permit):
         ws=self.ws
@@ -158,7 +160,7 @@ class PairOptions:
             raise ValueError("仅可在本机正式桌面版使用。")
         a=p.get("action")
         rid=p.get("room_id","local")
-        fields={"codex":(),"workbuddy":(),"efforts":("wb_model",),"start":("room_id",),"both":("room_id",),"save":("room_id",*FIELDS)}
+        fields={"codex":(),"workbuddy":(),"efforts":("wb_model",),"start":("room_id",),"both":("room_id",),"chat":("room_id",),"save":("room_id",*FIELDS)}
         if not isinstance(a,str) or a not in fields or set(p)-{"action",*fields[a]}:
             raise ValueError("模型设置无效。")
         if not self.lock.acquire(False):
@@ -171,8 +173,8 @@ class PairOptions:
                 items=ws.providers.cli.codex_models()
                 self.catalog=dict(self.catalog,codex=items)
                 return dict(detail="已从 Codex 读取 "+str(len(items))+" 个可见模型。")
-            if a=="both":
-                return self.start_both(rid,permit)
+            if a in ("both","chat"):
+                return self.start_both(rid,permit,chat_only=a=="chat")
             return self.workbuddy(a,rid,p,permit)
         except RuntimeError as exc:
             raise ValueError(str(exc)) from None

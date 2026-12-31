@@ -1,10 +1,10 @@
-# BridgeChat Windows 2.4.1 桌面版
+# BridgeChat Windows 2.4.2 桌面版
 
 在同一台 Windows 电脑上，把一个问题交给 Codex 与 WorkBuddy。默认由 Codex 起草，WorkBuddy 复核，Codex 在原频道汇总。也可以交换主讲、单独提问或让第二位直接交稿。
 
-**[下载 Windows x64 一键安装程序（2.4.1）](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/download/v2.4.1/BridgeChat-Windows-x64-Setup.exe)**　·　[版本说明和校验文件](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/tag/v2.4.1)　·　[快速开始](#第一次双人讨论)　·　[使用说明](使用说明.txt)　·　[构建与测试](构建与测试.md)
+**[下载 2.4.2 三合一完整版（Windows x64）](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/download/v2.4.2/BridgeChat-2.4.2-Windows-x64-All-in-One.exe)**　·　[联网安装版](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/download/v2.4.2/BridgeChat-Windows-x64-Setup.exe)　·　[版本说明和校验文件](https://github.com/Ls1a/BridgeChat-Windows-Standalone/releases/tag/v2.4.2)　·　[快速开始](#第一次双人讨论)　·　[使用说明](使用说明.txt)　·　[构建与测试](构建与测试.md)
 
-2.4.0 启用新的更新签名。2.3.3 及更早版本请先手动覆盖安装一次，以后可以在工作台一键更新。只下载一个 EXE 文件，缺少的客户端由安装程序从官方源取得并校验，下载量合计约 1.3 GB。安装完成后桌面工作台会自动打开。开始菜单「BridgeChat Windows → 快速开始」附带离线教程。
+2.4.0 启用新的更新签名。2.3.3 及更早版本请先手动覆盖安装一次，以后可以在工作台一键更新。两种安装包任选一个即可。三合一完整版约 1.34 GB，内含两个桌面客户端的安装文件。联网版约 15 MB，按需从官方源下载并校验缺少的客户端。两者都需要联网登录和讨论。安装完成后桌面工作台会自动打开。开始菜单「BridgeChat Windows → 快速开始」附带离线教程。
 
 ![读书会通知双人讨论示例，全部回复均为模拟](docs/preview.png)
 
@@ -12,17 +12,17 @@
 
 请使用 Windows 10 2004 或更新版本的 x64 电脑并预留 6 GB。首次安装可点「浏览」指定父目录，工作台和新装的 WorkBuddy 分别使用 BridgeChatWin 和 WorkBuddy 子目录。[Codex 桌面版](https://developers.openai.com/codex/app/windows/)按 Windows 应用包规则安装，可能显示为 ChatGPT。[WorkBuddy 桌面版](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Installation-Win-Guide)使用腾讯的当前用户版。已有客户端保留。升级沿用原目录，迁移工作台前请先卸载 BridgeChat。安装器未做 Windows Authenticode 签名，安装前请核对来源并遵守单位规定。
 
-1. **登录两位助手。** 双击安装程序，选择位置后点「安装」。新电脑会自动配置首个频道。打开两个官方登录窗口，使用本人账号完成登录。如没有弹出，可在「双人设置」点击「打开 ChatGPT」和「打开 WorkBuddy」。旧频道的设置会保留，需要时点「一键配置双人讨论」。
-2. **点「开启双方值班」。** 先保存草稿，让 WorkBuddy 输入框保持空白、没有附件。工作台会在 WorkBuddy 新对话自动发送固定值班口令。操作期间保持 WorkBuddy 在前台，不要切换窗口。接着在 ChatGPT 桌面端的 Codex 新对话里核对预填的值班口令，点一次「发送」。如果没有自动填好，在「双人设置」点「复制 ChatGPT 口令」，粘贴到 Codex 新对话并发送。已值班的一端不用重复开启。首次信任提示请本人核对本机连接 `bridgechat_win` 及用途后再确认。保持值班对话打开。
-3. **回到 BridgeChat 发问题。** 两端都显示「正在值班」，点「去双人讨论」输入问题，或点「填入示例」，再点「发送」。选择 Codex 主讲、1 轮，依次检查初稿、WorkBuddy 的复核意见和 Codex 汇总。到「任务记录」确认已完成。
+1. **登录两位助手。** 双击安装程序，选择位置后点「安装」。新电脑会自动配置首个频道。打开两个官方登录窗口，使用本人账号完成登录。如没有弹出，可在「双人设置」点击「打开 ChatGPT」和「打开 WorkBuddy」。旧频道的设置会保留。
+2. **开启值班。** 先保存草稿，让 WorkBuddy 输入框保持空白、没有附件。点「开启双方值班」或「配置并开启值班」。工作台会在 WorkBuddy 新对话自动发送固定值班口令。操作期间保持 WorkBuddy 在前台，不要切换窗口。接着在 ChatGPT 桌面端的 Codex 新对话里核对预填的值班口令，点一次「发送」。如果没有自动填好，在「双人设置」展开「没收到口令或需要检查连接」，点「复制 ChatGPT 口令」，粘贴到 Codex 新对话并发送。已值班的一端不用重复开启。首次信任提示请本人核对本机连接 `bridgechat_win` 及用途后再确认。保持值班对话打开。
+3. **回到 BridgeChat 发问题。** 两端都显示「正在值班」，点「去双人讨论」输入问题，或点「填入示例」，再点「发送」。已有草稿可以直接点「发送已保留的问题」。选择 Codex 主讲、1 轮，依次检查初稿、WorkBuddy 的复核意见和 Codex 汇总。到「任务记录」确认已完成。
 
-2.4.1 的「双人讨论」固定使用 ChatGPT 桌面端的 Codex 会话和 WorkBuddy 桌面端。不调用 Codex CLI、WorkBuddy Code 或本地助理。旧频道也遵守此规则。接力与单独提问沿用各自的设置。
+从 2.4.1 开始，「双人讨论」固定使用 ChatGPT 桌面端的 Codex 会话和 WorkBuddy 桌面端。不调用 Codex CLI、WorkBuddy Code 或本地助理。旧频道也遵守此规则。接力与单独提问沿用各自的设置。
 
 ### 开启值班与恢复
 
 值班期间直接在 BridgeChat 发下一题。一次最长 30 分钟或 60 次等待。看到结束提示，再点「开启双方值班」。若看到「等待接单」，先检查 WorkBuddy 是否在等本人确认。「等待接单 · 刷新」只查进度，不会再次发口令。如果 WorkBuddy 提示积分用完，即使菜单有「限时免费」选项，账号也可能无法接单。请等额度恢复后再试。首次安装或更新后若提示工具未加载，点「检查连接」，保存工作后完全退出并重启 WorkBuddy。
 
-自动开启失败时，先确认口令没有发出。**手动复制仅适用于 WorkBuddy 模型「跟随客户端」。** 若已指定模型，请使用「开启双方值班」，或先把模型改回「跟随客户端」并保存。在「双人设置」点「复制 WorkBuddy 口令」，到 WorkBuddy 新对话按 Ctrl + V 粘贴，再按回车。也可以复制下面整段话。
+自动开启失败时，先确认口令没有发出。**手动复制仅适用于 WorkBuddy 模型「跟随客户端」。** 若已指定模型，请使用「开启双方值班」，或先把模型改回「跟随客户端」并保存。在「双人设置」展开「没收到口令或需要检查连接」，点「复制 WorkBuddy 口令」，到 WorkBuddy 新对话按 Ctrl + V 粘贴，再按回车。也可以复制下面整段话。
 
 > 请用 bridgechat_win 的 bridgechat_standby 开始值班，不指定专家、团队或连接器。收到任务后只做文字回复，用 bridgechat_deliver 交回结果，再继续等待。收到 end 或我叫停时结束。
 
@@ -55,7 +55,7 @@
 ### 其他模式与接入边界
 
 - **会话与历史**。在 BridgeChat 原频道查看全部讨论，在 WorkBuddy 值班对话里查看该助手的回复。讨论记录也可在各自的桌面值班对话中查看。仅对保留的命令行会话，等任务结束后在「原生会话」点「打开 Codex」。换账号前建议点「重新开始」，这只重置关联，客户端历史会保留。
-- **值班状态**。普通登录、连接登记或握手只能说明完成了相应步骤。发题前确认「正在值班」。中途断网或值班结束，先看「任务记录」，检查两位助手是否已经答复。2.4.0 及更早版本的未完成讨论请核对已有回复后重新发起。新版恢复值班后，对失败或已停止的原任务点「重试」，从未完成的一步继续。再次发送可能重复计费。
+- **值班状态**。普通登录、连接登记或握手只能说明完成了相应步骤。发题前确认「正在值班」。中途断网或值班结束，先看「任务记录」，检查两位助手是否已经答复。2.4.0 及更早版本的未完成讨论请核对已有回复后重新发起。2.4.2 会区分等待接单和已接单。需要时点「恢复值班并继续」，再按原任务提示从未完成的步骤继续。只剩汇总时只需主讲在线。再次发送可能重复计费。
 - **专家与连接器**。可以手动登记、在 Windows 明确点击扫描本机 CodeBuddy 插件缓存，或导入 [WorkBuddy 专家](https://open.workbuddy.cn/docs/expert) / [专家团](https://open.workbuddy.cn/docs/expert-team)的清单或 ZIP，只解析展示资料。缓存条目可能已停用。本机目录并非完整在线商城。多位专家命中时，Codex 先发言可从至多四名候选中建议一名。若有同名同类型的桌面值班申报，可派给对应 MCP 会话。否则只参考资料或提示缺少通道。若需要指定某个普通桌面对话中的专家，可在 [WorkBuddy 桌面](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Expert-Center)召唤并声明值班。值班身份由客户端报告，工作台无法读取对话窗口进行核实。
 - **只读申请**。需在 WorkBuddy 里完成[连接器授权](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Connector)，再在工作台逐项允许。选中或在本次问题中点名后，最多向 WorkBuddy 申请使用三项。连接器可能将查询发给相应服务，结果会进入该频道和本轮讨论。权限由原生服务实施，本工作台只限制所发请求，不能保证模型一定调用或核验第三方执行。请仅使用已授予只读权限的账号并核实来源。
 - **双端互调**。在 BridgeChat 发起讨论无需额外开关。若要从两端自己的主会话主动找对方，需本人在「原生会话」开启「双端互调」，默认关闭。开启后，已接入的本机客户端可通过 MCP 检索目录、向对方委派和获取结果。默认共享频道可见任务与回帖，同一时间只接受一次互调，每端每小时最多 12 次，不能继续转交。是否选择工具及是否需额外确认由原生客户端控制。升级后如工具列表未更新，请重启对应客户端。

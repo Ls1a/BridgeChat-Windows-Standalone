@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -44,8 +45,8 @@ class DesktopDiscussion(unittest.TestCase):
         provider.next = 0
         provider.enabled = True
 
-    def poll(self, actor, shift="", seconds=5):
-        future = self.pool.submit(duty.standby, self.room, actor, "test-"+actor,
+    def poll(self, actor, shift="", seconds=5, sid=""):
+        future = self.pool.submit(duty.standby, self.room, actor, sid or "test-"+actor,
                                   seconds=seconds, shift=shift)
         deadline = time.monotonic()+3
         while not duty.ready(self.room, actor):
@@ -56,11 +57,11 @@ class DesktopDiscussion(unittest.TestCase):
             time.sleep(.02)
         return future
 
-    def answer(self, actor, future, reply, expected):
+    def answer(self, actor, future, reply, expected, sid=""):
         task = future.result(timeout=6)
         self.assertEqual(task["state"], "task", task)
         self.assertIn(expected, task["text"])
-        receipt = duty.deliver(self.room, actor, "test-"+actor, task["ticket"], reply)
+        receipt = duty.deliver(self.room, actor, sid or "test-"+actor, task["ticket"], reply)
         self.assertEqual(receipt["state"], "received")
 
     def send(self, lead=C):
@@ -177,6 +178,139 @@ class DesktopDiscussion(unittest.TestCase):
             duty.deliver(self.room, W, "test-"+W, task["ticket"], "迟到回复")
         self.assertEqual([m["text"] for m in self.ws.state()["messages"]], [QUESTION, "第一版"])
         self.assertFalse(any(m["conclusion"] for m in state["messages"]))
+
+    def test_unclaimed_disconnect_then_retry_preserves_first_draft(self):
+        self.assertEqual(self.poll(W, seconds=1).result(timeout=3)["state"], "waiting")
+        first = self.poll(C)
+        jid = self.send()
+        self.answer(C, first, "已保存的初稿", QUESTION)
+        deadline = time.monotonic()+3
+        while True:
+            with self.room._db() as db:
+                if db.execute("SELECT 1 FROM dispatch WHERE job=? AND client=? AND claimed=''",
+                              (jid, W)).fetchone():
+                    break
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.02)
+        self.room.disconnect(W, "test-"+W)
+        state = self.finish()
+        self.assertEqual(state["jobs"][-1]["status"], "failed")
+        self.assertIn("WorkBuddy", state["jobs"][-1]["detail"])
+        self.assertIn("未领取", state["jobs"][-1]["detail"])
+        self.assertEqual([m["text"] for m in state["messages"]], [QUESTION, "已保存的初稿"])
+        with self.room._db() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM dispatch").fetchone())
+        reviewer = self.poll(W, sid="reconnected")
+        final = self.poll(C)
+        self.ws.api("retry", dict(id=jid))
+        self.answer(W, reviewer, "复核意见", "已保存的初稿", sid="reconnected")
+        self.answer(C, final, "汇总稿", "复核意见")
+        state = self.finish()
+        self.assertEqual(state["jobs"][-1]["status"], "done")
+        self.assertEqual([m["text"] for m in state["messages"]],
+                         [QUESTION, "已保存的初稿", "复核意见", "汇总稿"])
+
+    def test_retry_final_only_needs_lead_with_reviewer_offline(self):
+        first, review = self.poll(C), self.poll(W)
+        jid = self.send()
+        self.answer(C, first, "保留初稿", QUESTION)
+        self.answer(W, review, "保留复核", "保留初稿")
+        deadline = time.monotonic()+3
+        while True:
+            job = self.ws.state()["jobs"][-1]
+            if job["completed"] == 2 and job.get("delivery") == "waiting":
+                break
+            self.assertLess(time.monotonic(), deadline, job)
+            time.sleep(.04)
+        self.room.disconnect(C, "test-"+C)
+        self.room.disconnect(W, "test-"+W)
+        state = self.finish()
+        job = state["jobs"][-1]
+        self.assertEqual((job["id"], job["status"], job["completed"], job["needed"]),
+                         (jid, "failed", 2, [C]))
+        self.assertEqual([m["text"] for m in state["messages"]], [QUESTION, "保留初稿", "保留复核"])
+        final = self.poll(C, sid="lead-restored")
+        self.assertFalse(duty.ready(self.room, W))
+        self.ws.api("retry", dict(id=jid, attempt=job["attempt"]))
+        self.answer(C, final, "仅补定稿", "保留复核", sid="lead-restored")
+        done = self.finish()
+        self.assertFalse(duty.ready(self.room, W))
+        self.assertEqual([(j["id"], j["status"], j["step"]) for j in done["jobs"]], [(jid, "done", 3)])
+        self.assertEqual(done["messages"][:-1], state["messages"])
+        self.assertEqual(done["messages"][-1]["text"], "仅补定稿")
+        self.assertTrue(done["messages"][-1]["conclusion"])
+
+    def test_short_standby_gap_can_recover_same_automatic_shift(self):
+        shift = "abcd1234abcd1234"
+        with self.room._db() as db:
+            duty.request_shift(db, shift, "桌面模型", "")
+        self.assertEqual(self.poll(W, shift, seconds=1).result(timeout=3)["state"], "waiting")
+        first = self.poll(C)
+        self.send()
+        self.assertEqual(first.result(timeout=4)["state"], "task")
+        with self.room._db() as db:
+            db.execute("UPDATE sessions SET beat=beat-13 WHERE client=?", (W,))
+        gap = threading.Event()
+        real_gap = duty._standby_gap
+        def observe(*args):
+            result = real_gap(*args)
+            if result[0] is not None:
+                gap.set()
+            return result
+        with patch.object(duty, "_standby_gap", side_effect=observe):
+            self.answer(C, first, "例稿", QUESTION)
+            self.assertTrue(gap.wait(3))
+            final = self.poll(C)
+            reviewer = self.poll(W, shift)
+            self.answer(W, reviewer, "恢复后复核", "例稿")
+            self.answer(C, final, "定稿", "恢复后复核")
+        self.assertEqual(self.finish()["jobs"][-1]["status"], "done")
+
+    def test_claimed_answer_survives_stale_heartbeat(self):
+        first, reviewer = self.poll(C), self.poll(W)
+        self.send()
+        self.answer(C, first, "初稿", QUESTION)
+        final = self.poll(C)
+        self.assertEqual(reviewer.result(timeout=4)["state"], "task")
+        with patch.object(duty, "_RECONNECT_GRACE", 0):
+            with self.room._db() as db:
+                db.execute("UPDATE duty SET heartbeat=heartbeat-60 WHERE client=?", (W,))
+                db.execute("UPDATE sessions SET beat=beat-60 WHERE client=?", (W,))
+            self.assertFalse(duty.ready(self.room, W))
+            time.sleep(.55)
+            self.answer(W, reviewer, "思考后回复", "初稿")
+        self.answer(C, final, "定稿", "思考后回复")
+        self.assertEqual(self.finish()["jobs"][-1]["status"], "done")
+
+    def test_stale_unclaimed_session_does_not_switch_to_another_desktop(self):
+        self.assertEqual(self.poll(C, seconds=1).result(timeout=3)["state"], "waiting")
+        first = self.poll(W)
+        self.send(lead=W)
+        self.assertEqual(first.result(timeout=4)["state"], "task")
+        with self.room._db() as db:
+            db.execute("UPDATE duty SET heartbeat=heartbeat-60 WHERE client=?", (C,))
+        other = self.poll(C, seconds=2, sid="different")
+        with patch.object(duty, "_RECONNECT_GRACE", .4):
+            self.answer(W, first, "保留原稿", QUESTION)
+            state = self.finish()
+        self.assertEqual(state["jobs"][-1]["status"], "failed")
+        self.assertIn("ChatGPT", state["jobs"][-1]["detail"])
+        self.assertIn("未领取", state["jobs"][-1]["detail"])
+        self.assertEqual(other.result(timeout=3)["state"], "waiting")
+        self.assertEqual([m["text"] for m in state["messages"]], [QUESTION, "保留原稿"])
+
+    def test_timeout_reports_actual_claim_state(self):
+        with self.room._db() as db:
+            db.execute("INSERT INTO pair_jobs VALUES(?,?)", ("timed", json.dumps({"dual_desktop": True})))
+        self.assertEqual(self.poll(C, seconds=1).result(timeout=3)["state"], "waiting")
+        with self.assertRaisesRegex(RuntimeError, "ChatGPT.*未领取.*核对"):
+            duty.submit(self.room, C, QUESTION, threading.Event(), "timed", timeout=.3, sid="test-"+C)
+        first = self.poll(C)
+        with self.assertRaisesRegex(RuntimeError, "ChatGPT.*已领取.*核对"):
+            duty.submit(self.room, C, QUESTION, threading.Event(), "timed", timeout=1.2, sid="test-"+C)
+        self.assertEqual(first.result(timeout=3)["state"], "task")
+        with self.room._db() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM dispatch").fetchone())
 
 
 if __name__ == "__main__":

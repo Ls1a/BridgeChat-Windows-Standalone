@@ -221,38 +221,84 @@ def deliver(room,client,sid,ticket,result,used_connectors=""):
     return dict(ok=True,state="received",instruction=_end()["instruction"] if finished else _rules(shift))
 
 
+_RECONNECT_GRACE=5
+
+
+def _standby_gap(db,client,sid,shift,since):
+    """A missed pulse may recover. A disconnected session loses its duty row immediately."""
+    if any(o["sid"]==sid and o["shift"]==shift for o in offers(db,client)):
+        return None,False
+    now=time.monotonic()
+    present=db.execute("SELECT 1 FROM duty WHERE session=? AND client=?",(sid,client)).fetchone()
+    if since is None:
+        since=now
+    return since,not present or now-since>=_RECONNECT_GRACE
+
+
 def submit(room,client,prompt,cancel,jid,timeout=180,*,sid="",expert="",connectors=(),receipt=None,shift=""):
+    from pairing import job_prefs
     ticket="t_"+secrets.token_hex(16)
     until=time.monotonic()+timeout
+    name="ChatGPT" if client=="codex" else "WorkBuddy"
+    queued=False
+    dual=gap=None
+    if shift!="":
+        _validate(shift)
     try:
-        with room._db(client) as db:
-            if cancel.is_set():
-                raise RuntimeError("任务已停止。")
-            if shift!="":
-                _validate(shift)
-                target=next((o for o in offers(db,client) if o["shift"]==shift),None)
-                if client!="workbuddy" or not target or (sid and target["sid"]!=sid):
-                    raise RuntimeError("指定的 WorkBuddy 班次未就绪或已经结束，请确认后再试。")
-                sid=target["sid"]
-                db.execute("INSERT INTO wb_tickets VALUES(?,?)",(ticket,shift))
-            db.execute("INSERT INTO dispatch(ticket,job,client,prompt,expires) VALUES(?,?,?,?,?)",
-                       (ticket,jid,client,prompt,time.time()+timeout))
-            db.execute("INSERT INTO limits VALUES(?,?,?,?,?)",(ticket,sid,expert,json.dumps(connectors),"[]"))
-        while not cancel.wait(.24):
+        while not cancel.is_set():
+            reason=""
             with room._db(client) as db:
-                item=db.execute("SELECT result,claimed FROM dispatch WHERE ticket=?",(ticket,)).fetchone()
-                if not item:
+                if cancel.is_set():
                     raise RuntimeError("任务已停止。")
-                if item[0]:
-                    if receipt is not None:
-                        used=db.execute("SELECT used FROM limits WHERE ticket=?",(ticket,)).fetchone()
-                        receipt["used"]=json.loads(used[0]) if used else []
-                    return item[0]
-                if shift and not item["claimed"] and _latest(db)["shift"]!=shift:
-                    raise RuntimeError("原 WorkBuddy 班次已更换，任务尚未领取。请确认新班次后再试。")
-            if time.monotonic()>=until:
-                raise RuntimeError("等待桌面值班超时。请检查助手是否在等授权或已结束对话，确认后再重试。")
+                if dual is None:
+                    dual=bool(sid and job_prefs(db,jid).get("dual_desktop"))
+                claimed=False
+                if queued:
+                    item=db.execute("SELECT result,claimed FROM dispatch WHERE ticket=?",(ticket,)).fetchone()
+                    if not item:
+                        raise RuntimeError("任务已停止。")
+                    if item["result"]:
+                        if receipt is not None:
+                            used=db.execute("SELECT used FROM limits WHERE ticket=?",(ticket,)).fetchone()
+                            receipt["used"]=json.loads(used[0]) if used else []
+                        return item["result"]
+                    claimed=bool(item["claimed"])
+                # A claimed ticket can still be answered well after the last standby heartbeat.
+                if queued and shift and not claimed and _latest(db)["shift"]!=shift:
+                    reason="原 WorkBuddy 班次已更换，任务尚未领取。请确认新班次后再试。"
+                elif dual and not claimed:
+                    gap,lost=_standby_gap(db,client,sid,shift,gap)
+                    if lost:
+                        reason=f"{name} 的值班已中断，本步未领取。恢复值班后，请从原任务的未完成步骤继续。"
+                remaining=until-time.monotonic()
+                if not reason and remaining<=0:
+                    if dual:
+                        reason=(f"{name} 已领取本步，但等待回复超时。请先核对该桌面对话，再决定是否重试，避免重复调用。"
+                                if claimed else f"{name} 未领取本步，等待超时。请核对值班状态，再从原任务继续。")
+                    else:
+                        reason="等待桌面值班超时。请检查助手是否在等授权或已结束对话，确认后再重试。"
+                if reason:
+                    # Withdraw in the same transaction so nobody can claim after an unclaimed failure.
+                    if queued:
+                        db.execute("DELETE FROM dispatch WHERE ticket=?",(ticket,))
+                elif not queued and gap is None:
+                    if shift:
+                        target=next((o for o in offers(db,client) if o["shift"]==shift),None)
+                        if client!="workbuddy" or not target or (sid and target["sid"]!=sid):
+                            raise RuntimeError("指定的 WorkBuddy 班次未就绪或已经结束，请确认后再试。")
+                        sid=target["sid"]
+                        db.execute("INSERT INTO wb_tickets VALUES(?,?)",(ticket,shift))
+                    db.execute("INSERT INTO dispatch(ticket,job,client,prompt,expires) VALUES(?,?,?,?,?)",
+                               (ticket,jid,client,prompt,time.time()+remaining))
+                    db.execute("INSERT INTO limits VALUES(?,?,?,?,?)",(ticket,sid,expert,json.dumps(connectors),"[]"))
+                    queued=True
+            if reason:
+                queued=False
+                raise RuntimeError(reason)
+            if cancel.wait(.24):
+                break
         raise RuntimeError("任务已停止。")
     finally:
-        with room._db() as db:
-            db.execute("DELETE FROM dispatch WHERE ticket=?",(ticket,))
+        if queued:
+            with room._db() as db:
+                db.execute("DELETE FROM dispatch WHERE ticket=?",(ticket,))

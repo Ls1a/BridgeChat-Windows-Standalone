@@ -488,28 +488,56 @@ on("btnCancelReply",()=>setReply(null));
 function jobTitle(j) {
   return (j.mode==="direct"?name(j.target):name(j.mode))+" · "+(statuses[j.status]||"待处理")+(active(j)?" "+j.step+"/"+j.steps:"");
 }
+const resuming=new Set();
+const resumable=j=>j?.status==="failed"||j?.status==="cancelled";
+const canResume=j=>j.resume==="desktop"&&j.needed?.length>0&&j.needed.every(dutyReady);
+const resumeLabel=j=>"从第 "+(j.completed+1)+" 步继续";
+const displayActor=a=>a==="codex"?"ChatGPT":name(a);
+function progressText(j){
+  if(j.resume==="legacy")return "旧版讨论请核对已收到的回复，再重新发起。";
+  if(j.resume==="peer")return "请在发起端核对后再操作。";
+  if(j.resume!=="desktop")return "";
+  if(resumable(j))return "已保存 "+j.completed+" / "+j.steps+" 步。"+(j.completed?"继续时只发送未完成的步骤。":"请先核对两端是否已有回复。");
+  if(j.delivery==="claimed")return "已接单，正在回复";
+  if(j.delivery==="waiting")return "等待接单";
+  return "";
+}
+async function retryJob(j){
+  if(resuming.has(j.id))return;
+  const latest=state.jobs.find(v=>v.id===j.id);
+  if(!resumable(latest)||latest.attempt!==j.attempt)return toast("任务状态已变化，请查看最新进度。");
+  if(j.resume==="desktop"&&!canResume(latest))return quickSetup(latest);
+  resuming.add(j.id);
+  try{
+    await act("retry",{id:j.id,attempt:j.attempt},()=>{autoScroll=true;closeModal();});
+  }finally{resuming.delete(j.id);}
+}
 function jobButtons(j) {
   const id=j.id;
   if(active(j)) return [btn("停止",()=>act("stop",{id}),"msg-act-btn bc-danger")];
-  if(j.status==="failed" || j.status==="cancelled") return [
+  if(!resumable(j)||j.resume==="peer"||j.resume==="legacy")return [];
+  if(j.resume==="desktop"){
+    const ready=canResume(j);
+    return [btn(ready?resumeLabel(j):"恢复值班并继续",()=>ready?retryJob(j):quickSetup(j),"msg-act-btn pinned")];
+  }
+  return [
     btn("检查设置",()=>(j.mode==="discuss"||state.collaboration?.desktop_pair&&j.mode==="relay")?quickSetup():agentSettings((j.mode!=="direct" && primary.find(a=>!mainActor(a).available))||j.actor||j.target||j.lead||"codex"),"msg-act-btn"),
-    btn("重试",()=>act("retry",{id},()=>{autoScroll=true;closeModal();}),"msg-act-btn pinned")
+    btn("重试",()=>retryJob(j),"msg-act-btn pinned")
   ];
-  return [];
 }
 function jobHistory() {
   if(!state) return;
   modal("任务记录","JOBS · "+room().name,"jobs");drawHistory();
 }
 function drawHistory() {
-  const stamp=JSON.stringify([state.jobs,state.messages.length]);
+  const stamp=JSON.stringify([state.jobs,state.messages.length,primary.map(dutyReady)]);
   if(modalVersion===stamp) return;
   const top=body.scrollTop;
   modalVersion=stamp;body.replaceChildren();
   if(!state.jobs.length) body.append(para("本频道还没有自动任务。"));
   for(const j of orderedJobs()) {
     const m=state.messages.find(m=>m.id===j.message_id);
-    body.append(block(el("strong","",jobTitle(j)),para(trim(m?.text,230)),j.detail&&para(j.detail),
+    body.append(block(el("strong","",jobTitle(j)),para(trim(m?.text,230)),j.detail&&para(j.detail),progressText(j)&&para(progressText(j)),
       line(m&&btn("定位消息",()=>jump(m.id),"msg-act-btn"),...jobButtons(j))));
   }
   body.scrollTop=top;
@@ -525,7 +553,7 @@ function welcome() {
   const n=div("studio-intro");
   n.append(add(div("intro-duo"),avatar("codex","msg-avatar codex"),span("intro-cross","×"),avatar("workbuddy","msg-avatar antigravity")),
     el("h2","","Codex × WorkBuddy"),
-    para(demo?"输入问题，预览两位助手轮流回应、汇总结果的过程。":ready?"两个桌面端均已值班，可直接发送问题。":"点击下方值班按钮，在 ChatGPT 新对话中点发送。双方就绪后即可讨论。"),
+    para(demo?"输入问题，预览两位助手轮流回应、汇总结果的过程。":ready?"两个桌面端均已值班，可直接发送问题。":pairProblem()?.heading||setupHint()),
     line(btn(ready?"双人讨论":"双人设置",ready?()=>pick("discuss"):quickSetup,"model-capsule-trigger"),
       btn("专家中心",experts,"keycap-pill"),btn("使用说明",guide,"keycap-pill")));
   return n;
@@ -533,7 +561,7 @@ function welcome() {
 function drawMessages() {
   if(!state) return;
   const term=$("inRoomSearchInput").value.trim().toLowerCase(), sender=$("inRoomSearchSender").value;
-  const key=JSON.stringify([state.messages,state.jobs,state.collaboration?.transcripts,state.collaboration?.desktop_pair,state.collaboration?.mirror,mainActor("workbuddy").waiting,mainActor("codex").waiting,sender,term,state.preview,primary.map(a=>mainActor(a).available)]);
+  const key=JSON.stringify([state.messages,state.jobs,state.collaboration?.transcripts,state.collaboration?.desktop_pair,state.collaboration?.mirror,mainActor("workbuddy").waiting,mainActor("codex").waiting,sender,term,state.preview,primary.map(a=>mainActor(a).available),connectionKey(),chatPending(),wbPending(),pairAction,installingPair]);
   if(messageVersion===key && !autoScroll) return;
   messageVersion=key;
   const bottom=nearEnd()||autoScroll, top=stream.scrollTop;
@@ -569,6 +597,7 @@ function drawMessages() {
       const label=div("bc-job"+(bad?" failed":""));
       label.append(span("",jobTitle(j)));
       if(j.detail && (bad||active(j))) label.append(span("",j.detail));
+      if(progressText(j))label.append(span("step-detail",progressText(j)));
       col.append(label);actions.append(...jobButtons(j));
       const log=state.collaboration?.transcripts?.find(t=>t.job_id===j.id);
       if(log){
@@ -595,8 +624,12 @@ function jobBar() {
   $("activeRoomStatusPill").className="state-indicator "+(liveJob?"running":"idle");
   $text("activeRoomStatusPillLabel",liveJob?"进行中":state.preview?"模拟":"空闲");
   if(liveJob) {
-    $text("liveStatusActor",name(liveJob.actor||liveJob.lead||liveJob.target));
-    $text("liveStatusDetail",liveJob.detail||jobTitle(liveJob));
+    const actor=liveJob.actor||liveJob.lead||liveJob.target;
+    const progress=progressText(liveJob);
+    const left=Math.max(0,Math.ceil((liveJob.expires||0)-Date.now()/1000));
+    const clock=left?Math.floor(left/60)+":"+String(left%60).padStart(2,"0"):"";
+    $text("liveStatusActor",liveJob.resume==="desktop"?displayActor(actor):name(actor));
+    $text("liveStatusDetail",progress?progress+(clock?" · 本步还可等待 "+clock:""):liveJob.detail||jobTitle(liveJob));
     $text("liveStatusTimer",liveJob.step+" / "+liveJob.steps);
   }
 }
@@ -834,10 +867,10 @@ const onDuty=()=>dutyReady("workbuddy");
 const canDiscuss=()=>primary.every(dutyReady);
 const canRelay=()=>state.preview||onDuty()&&mainActor("codex").configured&&!state.clients.codex?.paused;
 let pairAction="",pairDraft,modelsBack,listedCodex=false;
-const pairBusy=()=>!!(pairAction||state?.pair_options?.busy);
+const pairBusy=()=>!!(pairAction||installingPair||state?.pair_options?.busy);
 const wbPending=()=>pairAction==="start"||state?.pair_options?.shift?.state==="pending";
 const chatPending=()=>!dutyReady("codex")&&!!state?.pair_options?.codex_pending;
-const dutyPending=()=>pairAction==="both"||wbPending()||chatPending();
+const dutyPending=()=>pairAction==="chat"||pairAction==="both"||wbPending()||chatPending();
 function effortText(value){
   const labels={none:"关闭",minimal:"极低",low:"低",medium:"中",high:"高",xhigh:"极高",max:"最大",ultra:"超高",persistent:"持续思考"};
   return Object.hasOwn(labels,value)?labels[value]+" ("+value+")":value;
@@ -942,15 +975,56 @@ function drawPairModels(){
   body.scrollTop=top;
 }
 on("pairModelsQuick",()=>pairModels());
-function dutyButton(compact=false,both=true){
-  const wb=onDuty(),chat=dutyReady("codex");
+// Heartbeats update last_seen every few seconds. Never replace a focused setup
+// button until a field that actually affects the next action has changed.
+function connectionKey(){
+  return primary.map(a=>{
+    const c=state?.clients?.[a]||{};
+    return [!!c.registered,!!c.launch,!!c.paused,!!c.error];
+  });
+}
+function pairProblem(actors=primary){
+  if(!state||state.preview)return null;
+  for(const a of actors){
+    const c=state.clients[a]||{},title=displayActor(a);
+    if(dutyReady(a))continue;
+    if(c.paused)return {actor:a,heading:title+" 已暂停",hint:"请先在连接设置中恢复接入。",label:"检查 "+title};
+    if(c.error)return {actor:a,heading:title+" 连接异常",hint:c.detail||"请先检查连接设置。",label:"检查 "+title};
+    if(!c.launch)return {actor:a,heading:"未找到 "+title,hint:"如果已经安装，请打开客户端后重新检测。缺少客户端时，可重新运行三合一安装包补装。",label:"重新检测 "+title,detect:true};
+  }
+  return null;
+}
+const needConfig=actors=>actors.filter(a=>!dutyReady(a)&&!state?.clients?.[a]?.registered);
+const startAction=actors=>actors.length!==1?"both":actors[0]==="codex"?"chat":"start";
+async function configureAndStart(actors){
+  if(pairBusy()||pairProblem(actors)||state.preview)return;
+  const rid=roomId,job=resumeJobId;
+  const valid=()=>panel.open&&modalKey==="quickPair"&&rid===roomId&&job===resumeJobId&&!pairProblem(actors);
+  installingPair=true;draw();
+  try{
+    for(const client of needConfig(actors)){
+      if(!valid())return;
+      if(!await act("sync",{client,action:"auto"}))return;
+    }
+  }finally{installingPair=false;draw();}
+  if(!valid()||!online)return;
+  if(needConfig(actors).length)return toast("连接还没准备好，请检查两端登录与信任提示。");
+  if(!actors.every(dutyReady))await pairRequest(startAction(actors),{room_id:rid});
+}
+function dutyButton(compact=false,both=true,actors=primary){
+  const wb=!actors.includes("workbuddy")||onDuty(),chat=!actors.includes("codex")||dutyReady("codex"),issue=both&&pairProblem(actors);
   const pending=both?(wb||wbPending())&&(chat||chatPending()):wbPending();
+  const configure=both&&needConfig(actors).length>0;
   const label=!both?"一键开启值班":wb?"开启 ChatGPT 值班":chat?"开启 WorkBuddy 值班":"开启双方值班";
-  const b=btn(pairAction==="both"?"正在开启…":pending?"等待接单 · 刷新":label,
-    pending?()=>refresh(true):()=>pairRequest(both?"both":"start",{room_id:roomId}),
-    compact?"keycap-pill duty-alert":pending?"btn-secondary":"btn-primary");
-  b.disabled=!!(pairBusy()||!state?.pair_options||state.preview||state.clients.workbuddy?.paused||(both&&state.clients.codex?.paused));
-  b.title=pending?"只刷新接单状态，不重发口令":both?"自动开启 WorkBuddy，并在 ChatGPT 预填值班口令。请在 ChatGPT 点发送。":"在 WorkBuddy 中自动发送固定值班口令";
+  const title=issue?"检查连接":installingPair?"正在配置…":["both","chat","start"].includes(pairAction)?"正在开启…":pending?"等待接单 · 刷新":configure?"配置并开启值班":label;
+  const b=btn(title,()=>{
+    if(issue)return quickSetup();
+    if(pending)return refresh(true);
+    if(configure)return compact?quickSetup():configureAndStart(actors);
+    return pairRequest(both?startAction(actors):"start",{room_id:roomId});
+  },compact?"keycap-pill duty-alert":pending?"btn-secondary":"btn-primary");
+  b.disabled=!!(pairBusy()||!state?.pair_options||state.preview||(!both&&state.clients.workbuddy?.paused));
+  b.title=issue?issue.heading:pending?"只刷新接单状态，不重发口令":!both||chat?"在 WorkBuddy 中自动发送固定值班口令":wb?"在 ChatGPT 预填值班口令，请点发送。":"自动开启 WorkBuddy，并在 ChatGPT 预填值班口令。请在 ChatGPT 点发送。";
   return b;
 }
 async function copyDuty(){
@@ -964,78 +1038,105 @@ async function copyDuty(){
   if(state.clients.workbuddy?.launch)await act("open",{client:"workbuddy"});
   toast("口令已复制。在 WorkBuddy 新对话按 Ctrl + V，再按回车。");
 }
-function quickSetup(){
+let resumeJobId="";
+function quickSetup(job=null){
   if(!state?.collaboration)return;
-  modal("开始双人讨论","双人设置 · "+room().name,"quickPair",roomId);
+  resumeJobId=job?.resume==="desktop"?job.id:"";
+  modal(resumeJobId?"继续上次讨论":"开始双人讨论","双人设置 · "+room().name,"quickPair",roomId);
   drawPair();
+}
+function setupHint(actors=primary){
+  if(actors.length===1){
+    if(actors[0]==="codex")return (chatPending()||pairAction==="chat")?"请在 ChatGPT 新对话确认预填口令并点一次「发送」，等待接单。":"只剩定稿。开启 ChatGPT 值班后，确认预填口令并点一次「发送」。";
+    return wbPending()?"等待 WorkBuddy 接单，请查看登录和信任提示。":"只剩定稿。先保存 WorkBuddy 草稿，再开启值班，口令会自动发送。";
+  }
+  if(installingPair)return "正在连接两个桌面端，原有设置会保留。";
+  if(pairAction==="both")return "请让 WorkBuddy 保持在前台，等口令发送完成。";
+  if(chatPending())return "请在 ChatGPT 的 Codex 新对话中确认预填口令，点一次「发送」。若已发送，请等它接单。";
+  if(wbPending()&&dutyReady("codex"))return "等待 WorkBuddy 接单。请检查它是否在等你登录或确认信任，不要重复发送口令。";
+  if(onDuty())return "WorkBuddy 已就绪。点下方按钮，在 ChatGPT 的 Codex 新对话中点一次「发送」。";
+  if(dutyReady("codex"))return "ChatGPT 已就绪。先保存 WorkBuddy 草稿，再点下方按钮，口令会自动发送。";
+  return "先登录两个桌面端，保存 WorkBuddy 草稿。点下方按钮后，WorkBuddy 自动发送口令，ChatGPT 需要你点一次「发送」。";
 }
 function drawPair(){
   if(modalId!==roomId||!state.collaboration)return closeModal();
-  const c=state.collaboration,cdx=state.clients.codex||{},wb=state.clients.workbuddy||{};
-  const paused=primary.some(a=>state.clients[a]?.paused),waiting=canDiscuss(),pending=dutyPending()&&!waiting;
-  const key=JSON.stringify([roomId,c.mirror,c.desktop_pair,cdx,wb,paused,primary.map(dutyReady),state.preview,installingPair,pairAction,state.pair_options]);
+  const c=state.collaboration,preview=state.preview,info=state.pair_options||{};
+  const job=resumeJobId&&state.jobs.find(j=>j.id===resumeJobId);
+  if(resumeJobId&&!resumable(job))return closeModal();
+  const ready=job?canResume(job):preview?c.desktop_pair:canDiscuss();
+  const actors=job?.needed?.length?job.needed:primary;
+  const problem=!ready&&pairProblem(actors), draft=mode==="discuss"?input.value.trim():"";
+  const key=JSON.stringify([roomId,c.mirror,c.desktop_pair,connectionKey(),primary.map(dutyReady),preview,
+    installingPair,pairAction,pairBusy(),chatPending(),wbPending(),info.selection,info.notice,job,draft,rounds,lead,mode]);
   if(key===modalVersion)return;
   modalVersion=key;
   const top=body.scrollTop;
-  const ready=state.preview?c.desktop_pair:primary.every(a=>dutyReady(a)||state.clients[a]?.registered&&state.clients[a]?.launch);
-  const configure=async()=>{
-    if(installingPair)return;
-    installingPair=true;drawPair();
-    try{
-      if(state.preview)await collaborate({op:"set",room_id:roomId,field:"desktop_pair",value:true});
-      else for(const client of primary)if(!state.clients[client]?.registered&&!await act("sync",{client,action:"auto"}))break;
-    }finally{
-      installingPair=false;
-      if(modalKey==="quickPair"&&state)drawPair();
-    }
+  const back=()=>quickSetup(job);
+  const openClient=a=>btn("打开 "+displayActor(a),()=>act("open",{client:a}),"text-link-btn");
+  const status=a=>{
+    const client=state.clients[a]||{},online=dutyReady(a)&&(!preview||ready);
+    const wait=a==="codex"?chatPending():wbPending();
+    const label=online?"正在值班":client.paused?"已暂停":client.error?"连接异常":!preview&&!client.launch?"未检测到":wait?"等待接单":!preview&&!client.registered?"待配置":"未值班";
+    const item=span("duty-state"+(online?" online":""),displayActor(a)+" · "+label);
+    item.setAttribute("role","status");
+    const row=add(div("pair-client"),avatar(a,"pair-icon"),item);
+    if(!preview&&!online&&client.launch&&!client.paused&&!wait)row.append(openClient(a));
+    return row;
   };
-  const apply=btn(installingPair?"正在配置，请稍候…":ready?"已配置双人讨论":"一键配置双人讨论",configure,"btn-primary");
-  apply.disabled=!!(ready||paused||installingPair);
-  const openClient=(client,label)=>{
-    const b=btn(label,()=>act("open",{client}),"text-link-btn");
-    b.disabled=!state.clients[client]?.launch||!!state.clients[client]?.paused;
-    return b;
-  };
-  const route=block(line(el("strong","","01　连接两个桌面端"),guideButton()),
-    para("双人讨论只用 ChatGPT 桌面端的 Codex 会话和 WorkBuddy 桌面端，不会切换到命令行或本地助理。"),
-    paused&&para("接单已暂停，请先在连接管理中恢复。"),
-    !state.preview&&(!cdx.launch||!wb.launch)&&para("未找到两款桌面应用，请用安装包补装，或在下方检查连接。"),
-    line(apply,!state.preview&&openClient("codex","打开 ChatGPT"),!state.preview&&openClient("workbuddy","打开 WorkBuddy")),
-    line(btn("模型与思考",()=>{mode="discuss";pairModels(quickSetup);}),span("pair-summary","ChatGPT 跟随客户端 · "+pairModelText("workbuddy"))));
-  route.classList.add("pair-route");
-  const status=(a,title)=>{
-    const online=dutyReady(a),wait=a==="codex"?chatPending():wbPending();
-    const item=span("duty-state"+(online?" online":""),title+" · "+(online?"正在值班":wait?"等待接单":"未值班"));
-    item.setAttribute("role","status");return item;
-  };
-  const duty=block(el("strong","","02　开启双方值班"),
-    line(status("codex","ChatGPT"),status("workbuddy","WorkBuddy")),
-    para(waiting?"双方已就绪。请保持两端的值班对话打开。":pending?"等待接单时请检查两个窗口。在 ChatGPT 核对预填口令并点发送，首次连接请本人确认。":"WorkBuddy 自动发送口令。ChatGPT 会打开新对话并填好口令，点一次发送即可。已就绪的一端不会重复开启。"),
-    !waiting&&line(dutyButton()),
-    !waiting&&state.pair_options?.notice&&para(state.pair_options.notice),
-    line(btn("检查 ChatGPT",()=>mcpSettings("codex"),"text-link-btn"),btn("检查 WorkBuddy",()=>mcpSettings("workbuddy"),"text-link-btn")),
-    !state.preview&&!waiting&&line(!dutyReady("codex")&&btn("复制 ChatGPT 口令",()=>copyText(state.pair_options?.codex_prompt||standbyText),"text-link-btn"),
-      !onDuty()&&!state.pair_options?.selection?.wb_model&&!wbPending()&&btn("复制 WorkBuddy 口令",copyDuty,"text-link-btn")),
-    para("值班最长 30 分钟或 60 次等待。结束后再点开启，必要时按提示确认。"));
   const begin=()=>{pick("discuss");drawAgents();};
-  const start=block(el("strong","","03　写问题，点发送"),
-    para("发送前可选主讲和 1 至 20 轮。默认一轮，两人各说一次，主讲再汇总，共调用 3 次。请留意账号额度。"),
-    (state.preview?ready:waiting)&&line(btn("去双人讨论",begin,"btn-primary"),
-      !input.value&&btn("填入示例",()=>{
+  const hasDraft=!!draft&&!job;
+  const heading=job?"已保存 "+job.completed+" / "+job.steps+" 步":problem?problem.heading:
+    ready?preview?"已配置双人讨论":"可以开始讨论了":dutyPending()?"正在等待接单":"让两位助手准备接单";
+  const question=job?state.messages.find(m=>m.id===job.message_id)?.text:draft;
+  let action,hint;
+  if(ready){
+    if(job){
+      hint="已完成的内容会保留。请先核对桌面端是否已有新回复，避免重复调用。";
+      action=btn(resumeLabel(job),()=>retryJob(job),"btn-primary");
+    }else{
+      hint=displayActor(lead)+" 先发言，讨论 "+rounds+" 轮，预计调用 "+callCount(rounds)+" 次。请保持两个值班对话打开。";
+      action=hasDraft?btn("发送已保留的问题",()=>{begin();submit();},"btn-primary"):btn("去双人讨论",begin,"btn-primary");
+    }
+  }else if(preview){
+    hint="模拟预览仅演示设置，不安装工具或调用真实账号。";
+    action=btn("一键配置双人讨论",()=>collaborate({op:"set",room_id:roomId,field:"desktop_pair",value:true}),"btn-primary");
+  }else if(problem){
+    hint=(job?problem.heading+"。":"")+problem.hint;
+    action=btn(problem.label,()=>problem.detect?act("sync",{client:problem.actor,action:"auto"}):mcpSettings(problem.actor,back),"btn-primary");
+  }else{
+    hint=setupHint(actors);
+    action=dutyButton(false,true,actors);
+  }
+  const route=block(line(el("strong","pair-heading",heading),guideButton()),
+    add(div("pair-clients"),...actors.map(status)),
+    question&&div("pair-question",(job?"原问题　":"已保留　")+trim(question,96)),
+    para(hint),
+    line(action,problem?.detect&&desktopLink(problem.actor),
+      ready&&!job&&(hasDraft?btn("返回修改",begin,"text-link-btn"):btn("填入示例",()=>{
         begin();
         if(!input.value){
           input.value="请写一则 60 字以内的读书会预告。已确定周三下午举行，地点另行通知。请检查有没有加入未确认的信息。";
           input.dispatchEvent(new Event("input"));
         }
-      })));
-  const advanced=el("details","pair-extra");
-  advanced.open=!!body.querySelector(".pair-extra")?.open;
+      },"text-link-btn"))),
+    !ready&&!problem&&actors.includes("workbuddy")&&!dutyPending()&&!onDuty()&&info.notice&&para(info.notice));
+  route.classList.add("pair-route");
+  const models=line(btn("模型与思考",()=>{mode="discuss";pairModels(back);}),
+    span("pair-summary","ChatGPT 跟随客户端 · "+pairModelText("workbuddy")));
+  const help=el("details","pair-help");
+  help.open=!!body.querySelector(".pair-help")?.open;
+  help.append(el("summary","","没收到口令或需要检查连接"),
+    para("首次使用请核对 bridgechat_win 的信任提示。值班最长 30 分钟或 60 次等待。先检查两端的对话，确认还没收到口令再手动发送。"),
+    line(...actors.map(a=>btn("检查 "+displayActor(a),()=>mcpSettings(a,back),"text-link-btn"))));
+  if(!preview&&!ready)help.append(line(actors.includes("codex")&&!dutyReady("codex")&&btn("复制 ChatGPT 口令",()=>copyText(info.codex_prompt||standbyText),"text-link-btn"),
+    actors.includes("workbuddy")&&!onDuty()&&!info.selection?.wb_model&&!wbPending()&&btn("复制 WorkBuddy 口令",copyDuty,"text-link-btn")));
+  const advanced=el("details","pair-extra pair-advanced");
+  advanced.open=!!body.querySelector(".pair-advanced")?.open;
   advanced.append(el("summary","","高级设置"),line(btn("原生会话",nativeThreads,"text-link-btn"),
     btn(c.mirror?"双端留全文已开启":"双端留全文 · 本地助理",confirmMirror,"text-link-btn"),
-    btn("桌面值班说明",()=>standbyHelp(null,quickSetup),"text-link-btn"),
+    btn("桌面值班说明",()=>standbyHelp(null,back),"text-link-btn"),
     c.desktop_pair&&btn("取消本频道接力配置",()=>collaborate({op:"set",room_id:roomId,field:"desktop_pair",value:false}),"text-link-btn")));
-  body.replaceChildren(route,duty,start,advanced);
-  if(state.preview)body.prepend(para("模拟预览仅演示设置，不安装工具或调用真实账号。"));
+  body.replaceChildren(route,models,help,advanced);
   body.scrollTop=top;
 }
 on("mirrorQuick",quickSetup);
@@ -1322,7 +1423,7 @@ function updateCompose() {
   input.rows=Math.max(1,Math.min(6,Math.round(input.scrollHeight / (parseFloat(getComputedStyle(input).lineHeight)||22))));
   const paired=state?.collaboration?.mirror&&mode==="relay";
   const desktop=mode==="discuss"||state?.collaboration?.desktop_pair&&mode==="relay";
-  const k=JSON.stringify([mode,lead,rounds,closed,state?.preview,paired,desktop,pairBusy(),chatPending(),wbPending(),!!state?.pair_options,primary.map(a=>paired||desktop?mainActor(a):mainActor(a).available),mainActor(mode)]);
+  const k=JSON.stringify([mode,lead,rounds,closed,state?.preview,paired,desktop,pairBusy(),chatPending(),wbPending(),!!state?.pair_options,primary.map(a=>paired||desktop?mainActor(a):mainActor(a).available),mainActor(mode),connectionKey(),installingPair]);
   if(k===composeVersion) return;
   composeVersion=k;
   for(const b of $$("[data-target]")){
@@ -1740,7 +1841,9 @@ function drawSettings() {
   if(first) body.prepend(firstSetup());
   body.scrollTop=top;
 }
-function mcpSettings(a) {
+let mcpBack;
+function mcpSettings(a,back=settings) {
+  mcpBack=back;
   modal(name(a)+" · MCP","DESKTOP · 管理连接","mcp",a);drawMcp(a);
 }
 function drawMcp(a) {
@@ -1749,14 +1852,14 @@ function drawMcp(a) {
   if(modalVersion===key) return;
   const top=body.scrollTop;
   modalVersion=key;
-  const controls=line(btn("返回设置",settings));
+  const controls=line(btn(mcpBack===settings?"返回设置":"返回双人设置",mcpBack));
   if(!state.preview){
     if(c.launch) controls.append(btn("打开客户端",()=>act("open",{client:a})));
     else controls.append(desktopLink(a));
     controls.append(btn(c.paused?"恢复接入":"重新检测",()=>act("sync",{client:a,action:c.paused?"enable":"auto"}),"btn-primary"));
     if(!c.registered&&!c.paused&&!c.detected) controls.append(btn("手动配置",()=>confirmAction("确认写入 "+name(a)+" 配置？",
-      "仅用于已安装但未自动识别的客户端。将添加 bridgechat_win，并备份已有配置。请先核对路径。\n"+(c.path||""),"确认写入",()=>act("sync",{client:a,action:"enable"},()=>mcpSettings(a)),()=>mcpSettings(a))));
-    if(!c.paused) controls.append(btn("撤销接入",()=>confirmAction("撤销 "+name(a)+" MCP 接入？","将停止这位助手的未完成任务，暂停接单和自动注册，并尝试移除本工作台添加的配置项。登录与 API 授权不变。","确认撤销",()=>act("sync",{client:a,action:"disable"},()=>mcpSettings(a)),()=>mcpSettings(a))));
+      "仅用于已安装但未自动识别的客户端。将添加 bridgechat_win，并备份已有配置。请先核对路径。\n"+(c.path||""),"确认写入",()=>act("sync",{client:a,action:"enable"},()=>mcpSettings(a,mcpBack)),()=>mcpSettings(a,mcpBack))));
+    if(!c.paused) controls.append(btn("撤销接入",()=>confirmAction("撤销 "+name(a)+" MCP 接入？","将停止这位助手的未完成任务，暂停接单和自动注册，并尝试移除本工作台添加的配置项。登录与 API 授权不变。","确认撤销",()=>act("sync",{client:a,action:"disable"},()=>mcpSettings(a,mcpBack)),()=>mcpSettings(a,mcpBack))));
   }
   body.replaceChildren(block(kv("桌面应用",c.running?"运行中":c.detected?"已检测":"未检测到"),
     kv("配置文件",c.registered?"已写入":"尚未写入"),kv("MCP 会话",clientStatus(a)),kv("上次读取",stamp(c.last_read)),kv("上次写回",stamp(c.last_post)),
@@ -1898,7 +2001,7 @@ function guide() {
       para("输入问题，按 Enter 发送，Shift+Enter 换行。双人讨论可选 1 至 20 轮，每轮两人各发言一次，最后由主讲汇总。超过 3 轮会在发送前再次确认。"),
       para("双人接力由第二位直接交付。点击单个助手或键入 @ 选择单发。仅发到频道不会发起任务。带 ↗ 的成员需要在外部使用，可把结果录入本频道。")),
     block(el("strong","","3　检查进度和结果"),
-      para("在本频道查看发言、阶段和最后汇总。点击「停止」可中止后续步骤，已经发出的请求仍可能计费。在「任务记录」检查未完成的任务，修复后可重试。")),
+      para("在本频道查看发言、阶段和最后汇总。点击「停止」可中止后续步骤，已经发出的请求仍可能计费。中断后先核对已有回复，再回到原任务，从未完成的步骤继续。")),
     line(btn("频道可见范围",privacy),state&&btn("助手与自动接单",settings,"btn-primary")));
 }
 function privacy() {
